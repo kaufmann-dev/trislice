@@ -1,0 +1,110 @@
+[package]
+name = "trislice"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+description = "Fast, minimal DICOM viewer with 3D MPR and volume rendering"
+repository = "https://github.com/kaufmann-dev/trislice"
+authors = ["David Kaufmann"]
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+codecsls = "0.1.0"
+crossbeam-channel = "0.5.15"
+dicom-core = "0.10.1"
+dicom-dictionary-std = "0.10.1"
+dicom-encoding = { version = "0.10.1", default-features = false }
+dicom-object = "0.10.1"
+dicom-pixeldata = { version = "0.10.1", default-features = false, features = ["native", "rayon"] }
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "system_fonts", "wayland", "x11", "wgpu_no_default_features"] }
+egui = { version = "0.38.0", default-features = false }
+egui-wgpu = { version = "0.38.0", default-features = false }
+half = "2.7"
+jpeg2000-decoder = "0.3.2"
+pollster = "0.4"
+glam = { version = "0.34", features = ["bytemuck"] }
+rayon = "1.12"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+thiserror = "2.0"
+wgpu = { version = "30.0", default-features = false, features = ["std", "wgsl"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "30.0", default-features = false, features = ["vulkan", "gles"] }
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "30.0", default-features = false, features = ["dx12", "vulkan"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "30.0", default-features = false, features = ["metal"] }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+egui_kittest = { version = "0.38.0", default-features = false, features = ["eframe", "wgpu"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Windows, macOS, Debian and AppImage packages: `cargo packager --release`
+[package.metadata.packager]
+product-name = "Trislice"
+identifier = "dev.kaufmann.trislice"
+publisher = "David Kaufmann"
+category = "Medical"
+copyright = "David Kaufmann"
+icons = ["assets/icon.png", "assets/icon.ico", "assets/icon.icns"]
+out-dir = "dist"
+resources = [
+    { src = "packaging/third-party-licenses.txt", target = "third-party-licenses.txt" },
+    { src = "assets/fonts/Inter-OFL.txt", target = "Inter-OFL.txt" },
+    { src = "assets/fonts/JetBrainsMono-OFL.txt", target = "JetBrainsMono-OFL.txt" },
+]
+
+[package.metadata.packager.macos]
+# "-" signs without a certificate, which Apple Silicon requires at least.
+signing-identity = "-"
+minimum-system-version = "11.0"
+
+[package.metadata.packager.deb]
+section = "graphics"
+desktop-template = "packaging/trislice.desktop"
+# The window libraries are loaded at run time, so they are not found automatically.
+depends = [
+    "libc6", "libgcc-s1", "libegl1", "libvulkan1", "libwayland-client0", "libx11-6", "libx11-xcb1",
+    "libxcursor1", "libxi6", "libxkbcommon0", "libxkbcommon-x11-0",
+]
+
+[package.metadata.packager.appimage]
+libs = ["libxkbcommon-x11.so.0", "libxkbcommon.so.0"]
+
+# Fedora and RHEL package: `cargo generate-rpm`
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/trislice", dest = "/usr/bin/trislice", mode = "755" },
+    { source = "packaging/trislice.desktop", dest = "/usr/share/applications/trislice.desktop", mode = "644" },
+    { source = "assets/icon.png", dest = "/usr/share/icons/hicolor/512x512/apps/trislice.png", mode = "644" },
+    { source = "packaging/third-party-licenses.txt", dest = "/usr/share/doc/trislice/third-party-licenses.txt", mode = "644", doc = true },
+    { source = "assets/fonts/*-OFL.txt", dest = "/usr/share/doc/trislice/", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+libwayland-client = "*"
+libX11 = "*"
+libX11-xcb = "*"
+libXcursor = "*"
+libXi = "*"
+libxkbcommon = "*"
+libxkbcommon-x11 = "*"
+libglvnd-egl = "*"
+vulkan-loader = "*"

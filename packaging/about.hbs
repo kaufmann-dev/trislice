@@ -1,0 +1,17 @@
+Trislice includes the following open source software. Regenerate this file with:
+cargo about generate -c packaging/about.toml packaging/about.hbs -o packaging/third-party-licenses.txt
+
+The fonts Inter and JetBrains Mono are included under the SIL Open Font License 1.1, see the files next to
+this one. This software is based in part on the work of the Independent JPEG Group.
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

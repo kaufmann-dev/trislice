@@ -1,0 +1,185 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+
+  linux:
+    name: Linux
+    # The oldest runner, so that the packages also work with older system libraries.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install software graphics and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            desktop-file-utils file libegl1 libgl1-mesa-dri libxcursor1 libxi6 libxkbcommon-x11-0 \
+            mesa-vulkan-drivers xauth xvfb
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --locked --release --bins --examples
+      - name: Install packaging tools
+        run: |
+          cargo install cargo-packager --version 0.11.8 --locked
+          cargo install cargo-generate-rpm --version 0.21.1 --locked
+      - name: Build packages
+        run: |
+          desktop-file-validate packaging/trislice.desktop
+          cargo packager --release --formats deb,appimage
+          mkdir release
+          mv dist/*.deb release/trislice-linux-amd64.deb
+          mv dist/*.AppImage release/trislice-linux-x86_64.AppImage
+          cargo generate-rpm -o release/trislice-linux-x86_64.rpm
+      - name: Launch the installed deb and the AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          target/release/examples/phantom "$RUNNER_TEMP/phantom" 256 200
+          sudo apt-get install -y ./release/trislice-linux-amd64.deb
+          for app in trislice ./release/trislice-linux-x86_64.AppImage; do
+            status=0
+            timeout 15 xvfb-run -a "$app" "$RUNNER_TEMP/phantom" 2>log.txt || status=$?
+            cat log.txt
+            # 124 means that the app was still running when the time was up.
+            test "$status" = 124
+            ! grep -qE "could not start|panicked" log.txt
+          done
+      - name: Install the rpm on Fedora
+        run: |
+          podman run --rm --volume "$PWD/release:/release:ro" registry.fedoraproject.org/fedora:43 \
+            bash -ec 'dnf install -y /release/trislice-linux-x86_64.rpm; rpm -V trislice; ! ldd /usr/bin/trislice | grep "not found"'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: release/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - name: Build for Apple Silicon and Intel
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --locked --release --target aarch64-apple-darwin --bins --examples
+          cargo build --locked --release --target x86_64-apple-darwin
+          mkdir -p target/release
+          lipo -create -output target/release/trislice \
+            target/aarch64-apple-darwin/release/trislice target/x86_64-apple-darwin/release/trislice
+      - run: cargo install cargo-packager --version 0.11.8 --locked
+      - name: Build the disk image
+        run: |
+          cargo packager --release --formats dmg
+          mkdir release
+          mv dist/*.dmg release/trislice-macos-universal.dmg
+      - name: Launch from the disk image
+        run: |
+          target/aarch64-apple-darwin/release/examples/phantom "$RUNNER_TEMP/phantom" 256 200
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" release/trislice-macos-universal.dmg
+          app="$RUNNER_TEMP/dmg/Trislice.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          lipo -info "$app/Contents/MacOS/trislice"
+          "$app/Contents/MacOS/trislice" "$RUNNER_TEMP/phantom" 2>log.txt &
+          pid=$!
+          sleep 15
+          cat log.txt
+          kill "$pid"
+          ! grep -qE "could not start|panicked" log.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: release/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --locked --release --bins --examples
+      - run: cargo install cargo-packager --version 0.11.8 --locked
+      - name: Build the installer
+        run: |
+          cargo packager --release --formats nsis
+          New-Item -ItemType Directory release | Out-Null
+          Move-Item dist/*.exe release/trislice-windows-x64-setup.exe
+      - name: Install, launch and uninstall
+        run: |
+          target/release/examples/phantom "$env:RUNNER_TEMP\phantom" 256 200
+          Start-Process release/trislice-windows-x64-setup.exe -ArgumentList "/S" -Wait
+          $folder = "$env:LOCALAPPDATA\Trislice"
+          Get-ChildItem $folder
+          $app = Start-Process "$folder\trislice.exe" -ArgumentList "$env:RUNNER_TEMP\phantom" `
+            -RedirectStandardError log.txt -PassThru
+          Start-Sleep 15
+          Get-Content log.txt
+          if ($app.HasExited) { throw "Trislice exited with code $($app.ExitCode)" }
+          if (Select-String -Path log.txt -Pattern "could not start|panicked") { throw "Trislice failed" }
+          Stop-Process $app
+          Start-Sleep 2
+          Start-Process "$folder\uninstall.exe" -ArgumentList "/S" -Wait
+          Start-Sleep 5
+          if (Test-Path "$folder\trislice.exe") { throw "The uninstaller left the app behind" }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: github.ref_type == 'tag'
+    needs: [lint, linux, macos, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Trislice $GITHUB_REF_NAME" \
+            --notes "See the [install instructions](https://github.com/$GITHUB_REPOSITORY#install)." release/*

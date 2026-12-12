@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Trislice
+Comment=Fast, minimal DICOM viewer with 3D MPR and volume rendering
+Exec=trislice %F
+Icon=trislice
+Categories=Graphics;MedicalSoftware;Viewer;Science;
+Terminal=false
+StartupWMClass=trislice

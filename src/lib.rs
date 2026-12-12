@@ -1,0 +1,11 @@
+//! Trislice, a small DICOM viewer.
+
+pub mod app;
+pub mod dicom;
+pub mod geometry;
+pub mod loader;
+pub mod render;
+pub mod stack;
+pub mod theme;
+pub mod transfer;
+pub mod volume;
