@@ -12,7 +12,7 @@ use std::{
 };
 
 use dicom_core::{PrimitiveValue, Tag, value::Value};
-use dicom_dictionary_std::tags;
+use dicom_dictionary_std::{tags, uids};
 use dicom_encoding::adapters::PixelDataObject;
 use dicom_object::{DefaultDicomObject, InMemDicomObject, OpenFileOptions};
 use dicom_pixeldata::PixelDecoder;
@@ -21,6 +21,7 @@ use rayon::prelude::*;
 
 use crate::{
     geometry::{Grid, Pose, Spacing, check_spacing},
+    report::Report,
     volume::{Scale, Window},
 };
 
@@ -38,7 +39,7 @@ pub enum Error {
 }
 
 /// Pixel layout shared by all frames of a file.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Format {
     pub columns: usize,
     pub rows: usize,
@@ -138,6 +139,10 @@ pub enum Content {
     /// Repeated blocks (contrast phases, echoes) at the same position, usually just one.
     Volume(Vec<Phase>),
     Stack(Vec<Frame>),
+    Report {
+        file: Arc<Path>,
+        report: Report,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -160,6 +165,7 @@ impl Series {
         match &self.content {
             Content::Volume(phases) => phases.iter().map(|phase| phase.frames.len()).sum(),
             Content::Stack(frames) => frames.len(),
+            Content::Report { .. } => 0,
         }
     }
 
@@ -168,6 +174,7 @@ impl Series {
         match &self.content {
             Content::Volume(phases) => phases.iter().any(|phase| matches(&phase.frames)),
             Content::Stack(frames) => matches(frames),
+            Content::Report { file, .. } => &**file == path,
         }
     }
 
@@ -181,8 +188,8 @@ pub struct Scan {
     pub series: Vec<Series>,
     /// DICOM files that could not be read.
     pub unreadable: usize,
-    /// Documents such as findings and dose reports, which contain no image.
-    pub reports: usize,
+    /// Embedded PDF documents, which are not supported.
+    pub documents: usize,
 }
 
 struct Header {
@@ -210,8 +217,8 @@ pub fn scan(paths: &[PathBuf], cancelled: &AtomicBool, progress: &AtomicUsize) -
     files.dedup();
 
     let unreadable = AtomicUsize::new(0);
-    let reports = AtomicUsize::new(0);
-    let headers: Vec<Header> = files
+    let documents = AtomicUsize::new(0);
+    let found: Vec<FileKind> = files
         .par_iter()
         .filter_map(|path| {
             if cancelled.load(Ordering::Relaxed) || !is_dicom(path) {
@@ -219,12 +226,12 @@ pub fn scan(paths: &[PathBuf], cancelled: &AtomicBool, progress: &AtomicUsize) -
             }
             progress.fetch_add(1, Ordering::Relaxed);
             match guarded(|| read_header(path)) {
-                Ok(FileKind::Image(header)) => Some(*header),
-                Ok(FileKind::Report) => {
-                    reports.fetch_add(1, Ordering::Relaxed);
+                Ok(FileKind::Document) => {
+                    documents.fetch_add(1, Ordering::Relaxed);
                     None
                 }
                 Ok(FileKind::Other) => None,
+                Ok(kind) => Some(kind),
                 Err(_) => {
                     unreadable.fetch_add(1, Ordering::Relaxed);
                     None
@@ -235,10 +242,21 @@ pub fn scan(paths: &[PathBuf], cancelled: &AtomicBool, progress: &AtomicUsize) -
     if cancelled.load(Ordering::Relaxed) {
         return None;
     }
+    let mut headers = Vec::new();
+    let mut series = Vec::new();
+    for kind in found {
+        match kind {
+            FileKind::Image(header) => headers.push(*header),
+            FileKind::Report(report) => series.push(*report),
+            _ => {}
+        }
+    }
+    series.extend(group(headers));
+    series.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
     Some(Scan {
-        series: group(headers),
+        series,
         unreadable: unreadable.into_inner(),
-        reports: reports.into_inner(),
+        documents: documents.into_inner(),
     })
 }
 
@@ -279,7 +297,8 @@ fn is_dicom(path: &Path) -> bool {
 /// What a DICOM file holds.
 enum FileKind {
     Image(Box<Header>),
-    Report,
+    Report(Box<Series>),
+    Document,
     Other,
 }
 
@@ -290,12 +309,11 @@ fn read_header(path: &Path) -> Result<FileKind, Error> {
         .open_file(path)
         .map_err(|_| Error::Unreadable)?;
     let Some(format) = Format::read(&object) else {
-        // Structured reports and embedded PDF files.
         let class = text(&object, tags::SOP_CLASS_UID);
-        let is_report = class.starts_with("1.2.840.10008.5.1.4.1.1.88.")
-            || class == "1.2.840.10008.5.1.4.1.1.104.1";
-        return Ok(if is_report {
-            FileKind::Report
+        return Ok(if class == uids::ENCAPSULATED_PDF_STORAGE {
+            FileKind::Document
+        } else if let Some(report) = Report::read(&object) {
+            FileKind::Report(Box::new(report_series(path, &object, report)))
         } else {
             FileKind::Other
         });
@@ -368,23 +386,13 @@ fn read_header(path: &Path) -> Result<FileKind, Error> {
         .filter(|&(_, width)| width >= 1.0)
         .map(|(center, width)| Window { center, width });
 
-    let date = text(&object, tags::STUDY_DATE);
-    let study = [pretty_date(&date), text(&object, tags::STUDY_DESCRIPTION)]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("  ");
     Ok(FileKind::Image(Box::new(Header {
         uid: text(&object, tags::SERIES_INSTANCE_UID),
         study_uid: text(&object, tags::STUDY_INSTANCE_UID),
         number: int(&object, tags::SERIES_NUMBER).unwrap_or(0),
         patient: person_name(&text(&object, tags::PATIENT_NAME)),
-        study: if study.is_empty() {
-            "Unnamed study".into()
-        } else {
-            study
-        },
-        study_date: date,
+        study: study_name(&object),
+        study_date: text(&object, tags::STUDY_DATE),
         modality: text(&object, tags::MODALITY),
         description: text(&object, tags::SERIES_DESCRIPTION),
         padding: int(&object, tags::PIXEL_PADDING_VALUE).map(|value| format.interpret(value)),
@@ -394,7 +402,52 @@ fn read_header(path: &Path) -> Result<FileKind, Error> {
     })))
 }
 
-fn item(object: &InMemDicomObject, tag: Tag, index: usize) -> Option<&InMemDicomObject> {
+fn study_name(object: &InMemDicomObject) -> String {
+    let parts = [
+        pretty_date(&text(object, tags::STUDY_DATE)),
+        text(object, tags::STUDY_DESCRIPTION),
+    ];
+    let name = parts.join("  ");
+    if name.trim().is_empty() {
+        "Unnamed study".into()
+    } else {
+        name.trim().into()
+    }
+}
+
+/// Every report gets its own entry, after the images of its study.
+fn report_series(path: &Path, object: &InMemDicomObject, report: Report) -> Series {
+    let patient = person_name(&text(object, tags::PATIENT_NAME));
+    Series {
+        study: study_name(object),
+        modality: text(object, tags::MODALITY),
+        description: report.title.clone(),
+        format: Format::default(),
+        window: None,
+        padding: None,
+        notice: None,
+        sort_key: (
+            patient.clone(),
+            study_key(
+                &text(object, tags::STUDY_DATE),
+                &text(object, tags::STUDY_INSTANCE_UID),
+            ),
+            i64::MAX,
+            report.title.clone(),
+        ),
+        patient,
+        content: Content::Report {
+            file: path.into(),
+            report,
+        },
+    }
+}
+
+fn study_key(date: &str, uid: &str) -> String {
+    format!("{date} {uid}")
+}
+
+pub(crate) fn item(object: &InMemDicomObject, tag: Tag, index: usize) -> Option<&InMemDicomObject> {
     object.get(tag)?.items()?.get(index)
 }
 
@@ -407,7 +460,7 @@ fn int(object: &InMemDicomObject, tag: Tag) -> Option<i64> {
     object.get(tag)?.to_int().ok()
 }
 
-fn text(object: &InMemDicomObject, tag: Tag) -> String {
+pub(crate) fn text(object: &InMemDicomObject, tag: Tag) -> String {
     object
         .get(tag)
         .and_then(|element| element.to_str().ok())
@@ -416,7 +469,7 @@ fn text(object: &InMemDicomObject, tag: Tag) -> String {
 }
 
 /// `Family^Given^Middle` to `Family, Given Middle`.
-fn person_name(raw: &str) -> String {
+pub(crate) fn person_name(raw: &str) -> String {
     let alphabetic = raw.split('=').next().unwrap_or_default();
     let mut parts = alphabetic
         .split('^')
@@ -431,7 +484,7 @@ fn person_name(raw: &str) -> String {
     }
 }
 
-fn pretty_date(raw: &str) -> String {
+pub(crate) fn pretty_date(raw: &str) -> String {
     if raw.len() == 8 && raw.bytes().all(|byte| byte.is_ascii_digit()) {
         format!("{}-{}-{}", &raw[..4], &raw[4..6], &raw[6..])
     } else {
@@ -439,7 +492,7 @@ fn pretty_date(raw: &str) -> String {
     }
 }
 
-/// Sorts images into series, and each series into volumes and one stack for the rest.
+/// Groups images into series, and each series into volumes and one stack for the rest.
 fn group(headers: Vec<Header>) -> Vec<Series> {
     let mut by_uid: Vec<Vec<Header>> = Vec::new();
     let mut index = std::collections::HashMap::new();
@@ -450,9 +503,7 @@ fn group(headers: Vec<Header>) -> Vec<Series> {
         });
         by_uid[slot].push(header);
     }
-    let mut series: Vec<Series> = by_uid.into_iter().flat_map(split_series).collect();
-    series.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
-    series
+    by_uid.into_iter().flat_map(split_series).collect()
 }
 
 struct Block {
@@ -476,7 +527,7 @@ fn split_series(headers: Vec<Header>) -> Vec<Series> {
         notice: None,
         sort_key: (
             first.patient.clone(),
-            format!("{} {}", first.study_date, first.study_uid),
+            study_key(&first.study_date, &first.study_uid),
             first.number,
             first.uid.clone(),
         ),

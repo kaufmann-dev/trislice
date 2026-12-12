@@ -15,6 +15,7 @@ use crate::{
     geometry::{Plane, direction_label},
     loader::{Event, Loader, Pixels},
     render::{GpuVolume, PlaneView, Renderer, SolidView},
+    report::{Line, Report},
     stack::Stack,
     theme,
     transfer::Preset,
@@ -208,6 +209,8 @@ impl VolumeView {
 enum View {
     Volume(Box<VolumeView>),
     Stack(Stack),
+    /// The report of the selected entry.
+    Report,
 }
 
 pub struct App {
@@ -216,7 +219,7 @@ pub struct App {
     loader: Loader,
     series: Vec<Series>,
     unreadable: usize,
-    reports: usize,
+    documents: usize,
     selected: Option<usize>,
     phase: usize,
     view: Option<View>,
@@ -258,7 +261,7 @@ impl App {
             loader: Loader::new(move || ctx.request_repaint()),
             series: Vec::new(),
             unreadable: 0,
-            reports: 0,
+            documents: 0,
             selected: None,
             phase: 0,
             view: None,
@@ -333,11 +336,20 @@ impl App {
         self.phase = phase;
         self.error = None;
         self.damaged = 0;
+        match &self.series[index].content {
+            Content::Report { .. } => {
+                self.loader.cancel();
+                self.loading = false;
+                self.view = Some(View::Report);
+                return;
+            }
+            Content::Stack(frames) => {
+                self.view = Some(View::Stack(Stack::new(frames.len())));
+            }
+            Content::Volume(_) => {}
+        }
         self.loading = true;
         self.loader.load(&self.series[index], phase);
-        if let Content::Stack(frames) = &self.series[index].content {
-            self.view = Some(View::Stack(Stack::new(frames.len())));
-        }
     }
 
     fn handle_events(&mut self, ctx: &egui::Context) {
@@ -394,10 +406,11 @@ impl App {
                         .filter(|&i| matches!(scan.series[i].content, Content::Volume(_)))
                         .max_by_key(|&i| (scan.series[i].images(), std::cmp::Reverse(i)))
                 };
-                let index = wanted.or_else(largest).unwrap_or(0);
+                let image = || scan.series.iter().position(|series| series.images() > 0);
+                let index = wanted.or_else(largest).or_else(image).unwrap_or(0);
                 self.series = scan.series;
                 self.unreadable = scan.unreadable;
-                self.reports = scan.reports;
+                self.documents = scan.documents;
                 self.view = None;
                 self.select(index, 0);
             }
@@ -570,7 +583,7 @@ impl App {
                     stack.window = Some(*window);
                 }
             }
-            None => {}
+            Some(View::Report) | None => {}
         }
     }
 
@@ -627,7 +640,7 @@ impl App {
                         stack.reset();
                     }
                 }
-                None => {}
+                Some(View::Report) | None => {}
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.toggle_value(&mut self.show_controls, "Controls");
@@ -703,7 +716,7 @@ impl App {
             let window = match &self.view {
                 Some(View::Volume(view)) => Some(view.window),
                 Some(View::Stack(stack)) => stack.window(),
-                None => None,
+                Some(View::Report) | None => None,
             };
             if let Some(window) = window {
                 ui.monospace(format!("W {:.0}  L {:.0}", window.width, window.center));
@@ -756,10 +769,10 @@ impl App {
                 if self.unreadable > 0 {
                     notes.push(format!("{} unreadable", count(self.unreadable, "file")));
                 }
-                if self.reports > 0 {
+                if self.documents > 0 {
                     notes.push(format!(
-                        "{} without images not shown",
-                        count(self.reports, "report")
+                        "{} not shown",
+                        count(self.documents, "PDF document")
                     ));
                 }
                 if !notes.is_empty() {
@@ -803,6 +816,7 @@ impl App {
         match &mut self.view {
             None => self.empty(ui),
             Some(View::Stack(_)) => self.stack_pane(ui, area),
+            Some(View::Report) => self.report_page(ui),
             Some(View::Volume(_)) => match self.single {
                 Some(pane) => self.volume_pane(ui, area, pane),
                 None => {
@@ -816,6 +830,34 @@ impl App {
                 }
             },
         }
+    }
+
+    fn report_page(&self, ui: &mut egui::Ui) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let Content::Report { report, .. } = &self.series[index].content else {
+            return;
+        };
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0.0, theme::BACKGROUND);
+        egui::ScrollArea::vertical()
+            .id_salt(index)
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let width = (ui.available_width() - 48.0).min(720.0);
+                let margin = (ui.available_width() - width) / 2.0;
+                ui.add_space(24.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(margin);
+                    ui.vertical(|ui| {
+                        ui.set_width(width);
+                        ui.style_mut().interaction.selectable_labels = true;
+                        report_text(ui, report);
+                    });
+                });
+                ui.add_space(24.0);
+            });
     }
 
     fn volume_pane(&mut self, ui: &mut egui::Ui, rect: Rect, pane: Pane) {
@@ -1400,6 +1442,7 @@ fn series_row(ui: &mut egui::Ui, series: &Series, selected: bool) -> egui::Respo
             }
         }
         Content::Stack(frames) => details.push(count(frames.len(), "image")),
+        Content::Report { .. } => details = vec!["Report".into()],
     }
     details.retain(|part| !part.is_empty());
     let details = details.join("  ·  ");
@@ -1526,6 +1569,41 @@ fn outlined(
         painter.text(at + offset, align, text, font.clone(), Color32::BLACK);
     }
     painter.text(at, align, text, font, color)
+}
+
+fn report_text(ui: &mut egui::Ui, report: &Report) {
+    ui.label(RichText::new(&report.title).size(20.0).strong());
+    ui.add_space(theme::SPACING);
+    for (name, value) in &report.facts {
+        report_field(ui, name, value);
+    }
+    for line in &report.lines {
+        match line {
+            Line::Heading { level, text } => {
+                ui.add_space(theme::SPACING * 2.0);
+                let size = if *level == 0 { 16.0 } else { 14.0 };
+                ui.label(RichText::new(text).size(size).strong());
+            }
+            Line::Text { name, text } => {
+                if !name.is_empty() {
+                    ui.weak(name);
+                }
+                ui.label(RichText::new(text).size(14.0));
+            }
+            Line::Field { name, value } => report_field(ui, name, value),
+        }
+    }
+}
+
+fn report_field(ui: &mut egui::Ui, name: &str, value: &str) {
+    let left = ui.available_width() * 0.45;
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(vec2(left, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(left);
+            ui.weak(name);
+        });
+        ui.vertical(|ui| ui.label(value));
+    });
 }
 
 fn focus_ring(ui: &egui::Ui, rect: Rect, pane: Pane) {

@@ -9,6 +9,7 @@ use trislice::{
     dicom::{Content, Decoder, Scan, Series},
     geometry::Spacing,
     loader::{Event, Loader, Pixels},
+    report::Line,
     volume::{Bricks, Volume, Window},
 };
 
@@ -335,7 +336,7 @@ fn rounding_errors_do_not_split_a_series() {
 }
 
 #[test]
-fn overlays_are_read_and_reports_are_counted() {
+fn overlays_are_read_and_documents_are_counted() {
     let dir = TempDir::new("overlay");
     let mut image = Image {
         position: None,
@@ -367,13 +368,13 @@ fn overlays_are_read_and_reports_are_counted() {
         object(vec![dicom_core::DataElement::new(
             tags::SOP_CLASS_UID,
             VR::UI,
-            dicom_core::PrimitiveValue::from("1.2.840.10008.5.1.4.1.1.88.11"),
+            dicom_core::PrimitiveValue::from("1.2.840.10008.5.1.4.1.1.104.1"),
         )]),
-        &dir.path().join("report"),
+        &dir.path().join("document"),
     );
     let scan = scan(dir.path());
     assert_eq!(
-        (scan.series.len(), scan.reports, scan.unreadable),
+        (scan.series.len(), scan.documents, scan.unreadable),
         (1, 1, 0)
     );
     let overlay = Decoder::open(&dir.path().join("image"))
@@ -383,6 +384,40 @@ fn overlays_are_read_and_reports_are_counted() {
     let covered: Vec<usize> = (0..16).filter(|&pixel| overlay[pixel]).collect();
     // Row 2, column 3 and the pixel diagonally below it.
     assert_eq!(covered, [6, 11]);
+}
+
+#[test]
+fn reports_are_read_after_the_images() {
+    let dir = TempDir::new("report");
+    slice(1, 0.0, 0).write(&dir.path().join("image"));
+    write_object(common::findings(), &dir.path().join("a-report"));
+    let scan = scan(dir.path());
+    assert_eq!(scan.series.len(), 2);
+    assert_eq!(scan.series[0].images(), 1);
+    let Content::Report { report, .. } = &scan.series[1].content else {
+        panic!("expected a report");
+    };
+    assert_eq!(report.title, "Findings report");
+    assert_eq!(report.facts[0], ("Date", "2024-01-31 08:25".into()));
+    assert_eq!(report.facts[1], ("Status", "complete, verified".into()));
+    let text = |name: &str, text: &str| Line::Text {
+        name: name.into(),
+        text: text.into(),
+    };
+    assert_eq!(
+        report.lines,
+        [
+            Line::Field {
+                name: "Dose".into(),
+                value: "0.0000036 Gy".into()
+            },
+            Line::Heading {
+                level: 0,
+                text: "Findings".into()
+            },
+            text("", "Größe unverändert.\n\nNo fracture."),
+        ]
+    );
 }
 
 /// Decodes the pydicom sample files: `TRISLICE_SAMPLES=<folder> cargo test`.

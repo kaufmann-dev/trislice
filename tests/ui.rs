@@ -4,7 +4,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::{Image, TempDir, words, write_head};
+use common::{Image, TempDir, findings, words, write_head, write_object};
 use egui::{Event, Key, Modifiers, PointerButton, Vec2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 use trislice::{app::App, geometry::Plane, theme};
@@ -218,4 +218,13 @@ fn one_wheel_notch_is_one_slice() {
         harness.step();
     }
     assert_eq!(view(&harness), Some(before + 3));
+}
+
+#[test]
+fn reports_can_be_read() {
+    let dir = TempDir::new("ui-report");
+    write_object(findings(), &dir.path().join("report"));
+    let mut harness = start(vec![dir.path().into()]);
+    harness.get_by_label_contains("No fracture.");
+    picture(&mut harness, "report");
 }

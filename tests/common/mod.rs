@@ -190,6 +190,63 @@ pub fn object(elements: Vec<DataElement<InMemDicomObject>>) -> InMemDicomObject 
     InMemDicomObject::from_element_iter(elements)
 }
 
+/// A written report with a dose value, in the structure that hospitals use.
+pub fn findings() -> InMemDicomObject {
+    let string = |tag, vr, value: &str| DataElement::new(tag, vr, PrimitiveValue::from(value));
+    let code = |tag, meaning: &str| {
+        sequence(
+            tag,
+            vec![object(vec![string(tags::CODE_MEANING, VR::LO, meaning)])],
+        )
+    };
+    let name = |meaning: &str| code(tags::CONCEPT_NAME_CODE_SEQUENCE, meaning);
+    let kind = |value: &str| string(tags::VALUE_TYPE, VR::CS, value);
+    let written = "Größe unverändert.\r\n \r\nNo fracture.";
+    object(vec![
+        string(tags::SPECIFIC_CHARACTER_SET, VR::CS, "ISO_IR 100"),
+        string(tags::SOP_CLASS_UID, VR::UI, uids::BASIC_TEXT_SR_STORAGE),
+        string(tags::STUDY_DATE, VR::DA, "20240131"),
+        string(tags::CONTENT_DATE, VR::DA, "20240131"),
+        string(tags::CONTENT_TIME, VR::TM, "082515"),
+        string(tags::MODALITY, VR::CS, "SR"),
+        string(tags::STUDY_DESCRIPTION, VR::LO, "Test study"),
+        string(tags::PATIENT_NAME, VR::PN, "Phantom^Test"),
+        string(tags::STUDY_INSTANCE_UID, VR::UI, "1.2.3"),
+        string(tags::COMPLETION_FLAG, VR::CS, "COMPLETE"),
+        string(tags::VERIFICATION_FLAG, VR::CS, "VERIFIED"),
+        name("Findings report"),
+        sequence(
+            tags::CONTENT_SEQUENCE,
+            vec![
+                object(vec![
+                    kind("NUM"),
+                    name("Dose"),
+                    sequence(
+                        tags::MEASURED_VALUE_SEQUENCE,
+                        vec![object(vec![
+                            string(tags::NUMERIC_VALUE, VR::DS, "3.6000000000E-06"),
+                            code(tags::MEASUREMENT_UNITS_CODE_SEQUENCE, "Gy"),
+                        ])],
+                    ),
+                ]),
+                object(vec![kind("IMAGE")]),
+                object(vec![
+                    kind("CONTAINER"),
+                    name("Findings"),
+                    sequence(
+                        tags::CONTENT_SEQUENCE,
+                        vec![object(vec![
+                            kind("TEXT"),
+                            name("Findings"),
+                            string(tags::TEXT_VALUE, VR::UT, written),
+                        ])],
+                    ),
+                ]),
+            ],
+        ),
+    ])
+}
+
 /// Writes a synthetic head CT. It is lopsided on purpose: the nose points forward and a metal
 /// bead sits on the patient's left, so that a mirrored view is obvious.
 pub fn write_head(folder: &Path, size: u16, slices: u16) {

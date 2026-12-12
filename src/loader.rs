@@ -133,6 +133,7 @@ impl Loader {
             let result = match &series.content {
                 Content::Volume(phases) => load_volume(&job, &series, &phases[phase]),
                 Content::Stack(frames) => load_stack(&job, &series, frames),
+                Content::Report { .. } => Ok(()),
             };
             if let Err(error) = result {
                 job.send(Event::Failed(error.to_string()));

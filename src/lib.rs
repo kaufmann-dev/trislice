@@ -5,6 +5,7 @@ pub mod dicom;
 pub mod geometry;
 pub mod loader;
 pub mod render;
+pub mod report;
 pub mod stack;
 pub mod theme;
 pub mod transfer;
