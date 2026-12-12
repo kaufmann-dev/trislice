@@ -13,9 +13,11 @@ pub struct Stack {
     pub index: usize,
     /// The window chosen by the user. Every image starts with its own.
     pub window: Option<Window>,
+    /// User toggle that flips grayscale polarity relative to the image default.
+    pub inverted: bool,
     pub zoom: f32,
     pub pan: egui::Vec2,
-    shown: Option<(usize, Option<Window>, TextureHandle)>,
+    shown: Option<(usize, Option<Window>, bool, TextureHandle)>,
 }
 
 impl Stack {
@@ -24,6 +26,7 @@ impl Stack {
             images: vec![None; count],
             index: 0,
             window: None,
+            inverted: false,
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             shown: None,
@@ -64,30 +67,36 @@ impl Stack {
 
     pub fn reset(&mut self) {
         self.window = None;
+        self.inverted = false;
         self.zoom = 1.0;
         self.pan = egui::Vec2::ZERO;
     }
 
-    /// The current image, converted again only when the image or the window has changed.
+    /// The current image, converted again only when the image, window or polarity has changed.
     pub fn texture(&mut self, ctx: &egui::Context) -> Option<&TextureHandle> {
         let image = self.images[self.index].as_ref()?;
-        let current = matches!(&self.shown, Some((index, window, _))
-            if *index == self.index && *window == self.window);
+        let current = matches!(&self.shown, Some((index, window, inverted, _))
+            if *index == self.index && *window == self.window && *inverted == self.inverted);
         if !current {
             let limit = ctx.input(|input| input.max_texture_side);
             let texture = ctx.load_texture(
                 "stack",
-                convert(image, self.window, limit),
+                convert(image, self.window, self.inverted, limit),
                 TextureOptions::LINEAR,
             );
-            self.shown = Some((self.index, self.window, texture));
+            self.shown = Some((self.index, self.window, self.inverted, texture));
         }
         self.shown.as_ref().map(|(.., texture)| texture)
     }
 }
 
 /// Converts to display colours. Images above the texture limit are thinned out.
-fn convert(image: &Image, window: Option<Window>, limit: usize) -> ColorImage {
+fn convert(
+    image: &Image,
+    window: Option<Window>,
+    invert_override: bool,
+    limit: usize,
+) -> ColorImage {
     let every = image.columns.max(image.rows).div_ceil(limit.max(1));
     let (width, height) = (image.columns.div_ceil(every), image.rows.div_ceil(every));
     let source = |index: usize| (index / width) * every * image.columns + (index % width) * every;
@@ -101,12 +110,13 @@ fn convert(image: &Image, window: Option<Window>, limit: usize) -> ColorImage {
             let (gain, bias) = window.unwrap_or(*own).gain_bias();
             let gain_stored = gain * scale.scale;
             let bias = gain * scale.offset + bias;
+            let flip = *inverted ^ invert_override;
             (0..width * height)
                 .into_par_iter()
                 .map(|index| {
                     let gray = f64::from(values[source(index)]) * gain_stored + bias;
                     let gray = (gray.clamp(0.0, 1.0) * 255.0).round() as u8;
-                    Color32::from_gray(if *inverted { 255 - gray } else { gray })
+                    Color32::from_gray(if flip { 255 - gray } else { gray })
                 })
                 .collect()
         }
@@ -158,22 +168,33 @@ mod tests {
     fn overlays_are_drawn_on_top() {
         let mut image = image(false);
         image.overlay = Some([true, false, false, false, false, false, false, false].into());
-        let picture = convert(&image, None, 100);
+        let picture = convert(&image, None, false, 100);
         assert_eq!(picture.pixels()[0], Color32::WHITE);
         assert_ne!(picture.pixels()[1], Color32::WHITE);
     }
 
     #[test]
     fn window_and_inversion_are_applied() {
-        let normal = convert(&image(false), None, 100);
+        let normal = convert(&image(false), None, false, 100);
         assert_eq!(normal.pixels()[0], Color32::BLACK);
         assert_eq!(normal.pixels()[7], Color32::WHITE);
-        assert_eq!(convert(&image(true), None, 100).pixels()[0], Color32::WHITE);
+        assert_eq!(
+            convert(&image(true), None, false, 100).pixels()[0],
+            Color32::WHITE
+        );
+        assert_eq!(
+            convert(&image(false), None, true, 100).pixels()[0],
+            Color32::WHITE
+        );
+        assert_eq!(
+            convert(&image(true), None, true, 100).pixels()[0],
+            Color32::BLACK
+        );
     }
 
     #[test]
     fn oversized_images_are_thinned_out() {
-        let small = convert(&image(false), None, 2);
+        let small = convert(&image(false), None, false, 2);
         assert_eq!(small.resolution(), [2, 1]);
         assert_eq!(small.pixels().len(), 2);
     }

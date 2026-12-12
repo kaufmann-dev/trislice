@@ -9,4 +9,5 @@ pub mod report;
 pub mod stack;
 pub mod theme;
 pub mod transfer;
+mod ui;
 pub mod volume;

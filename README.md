@@ -66,7 +66,8 @@ patient CDs work as they are. From a terminal, use `trislice <folder>`.
 | Ctrl/Cmd + wheel, pinch, + − | Zoom                    | Zoom                |
 | Double-click, Space          | Maximize or restore     | Maximize or restore |
 
-`1` to `4` select the CT windows soft tissue, bone, lung and brain. `R` resets the view.
+`1` to `4` select the CT windows soft tissue, bone, lung and brain. `C` toggles crosshairs, `L` toggles orientation
+labels, `I` inverts grayscale, `B` toggles the series panel, `R` resets the view and `?` opens the controls reference.
 
 ## Supported files
 

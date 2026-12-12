@@ -65,6 +65,14 @@ fn drag(harness: &mut Harness<'_, App>, from: egui::Pos2, by: Vec2, button: Poin
     harness.step();
 }
 
+fn plane_pixels(picture: &image::RgbaImage, plane: Plane) -> usize {
+    let [r, g, b, _] = theme::plane_color(plane).to_array();
+    picture
+        .pixels()
+        .filter(|pixel| pixel.0[..3] == [r, g, b])
+        .count()
+}
+
 #[test]
 fn starts_empty_and_reports_folders_without_images() {
     let mut harness = start(Vec::new());
@@ -87,32 +95,32 @@ fn shows_a_volume_in_four_panes() {
     let before = picture(&mut harness, "volume");
 
     // Each line has the colour of the plane it stands for.
-    let has = |plane| {
-        let [r, g, b, _] = theme::plane_color(plane).to_array();
-        before
-            .pixels()
-            .filter(|pixel| pixel.0[..3] == [r, g, b])
-            .count()
-            > 300
-    };
-    assert!(Plane::ALL.into_iter().all(has));
+    assert!(
+        Plane::ALL
+            .into_iter()
+            .all(|plane| plane_pixels(&before, plane) > 300)
+    );
+
+    let axial = harness.get_by_label("Axial view").rect().center();
+    let solid = harness.get_by_label("3D view").rect().center();
+    let coronal = harness.get_by_label("Coronal view").rect().center();
 
     // Contrast, crosshair and rotation all change the picture.
     drag(
         &mut harness,
-        pos2(500.0, 250.0),
+        axial,
         vec2(40.0, -30.0),
         PointerButton::Primary,
     );
     drag(
         &mut harness,
-        pos2(1000.0, 250.0),
+        solid,
         vec2(-90.0, 30.0),
         PointerButton::Primary,
     );
     drag(
         &mut harness,
-        pos2(500.0, 650.0),
+        coronal,
         vec2(60.0, 40.0),
         PointerButton::Secondary,
     );
@@ -120,17 +128,39 @@ fn shows_a_volume_in_four_panes() {
     let after = picture(&mut harness, "volume-moved");
     assert_ne!(before, after);
 
-    // Reset brings everything back.
+    // Reset brings all four rendered views back to their initial state.
+    let panes: Vec<egui::Rect> = ["Axial view", "3D view", "Coronal view", "Sagittal view"]
+        .into_iter()
+        .map(|name| harness.get_by_label(name).rect().shrink(4.0))
+        .collect();
     harness.get_by_label("Reset").click();
     harness.event(Event::PointerMoved(pos2(20.0, 800.0)));
     settle(&mut harness);
     let reset = picture(&mut harness, "volume-reset");
-    let changed = before
-        .pixels()
-        .zip(reset.pixels())
-        .filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 8))
-        .count();
-    assert!(changed < 4000, "{changed} pixels differ after the reset");
+    let mut changed = 0usize;
+    for rect in panes {
+        let (x0, x1) = (
+            rect.left().max(0.0) as u32,
+            (rect.right() as u32).min(before.width()),
+        );
+        let (y0, y1) = (
+            rect.top().max(0.0) as u32,
+            (rect.bottom() as u32).min(before.height()),
+        );
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let a = before.get_pixel(x, y);
+                let b = reset.get_pixel(x, y);
+                if a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 8) {
+                    changed += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        changed < 1000,
+        "{changed} viewport pixels differ after the reset"
+    );
 }
 
 #[test]
@@ -164,6 +194,79 @@ fn keyboard_and_layout_controls_work() {
 }
 
 #[test]
+fn workbench_panels_overlays_and_inspector_actions_work() {
+    let dir = TempDir::new("ui-workbench");
+    write_head(dir.path(), 96, 80);
+    let mut harness = start(vec![dir.path().into()]);
+
+    // Crosshairs toggle removes the coloured crosshair lines in the 2D panes.
+    let with_crosshairs = picture(&mut harness, "workbench-crosshairs-on");
+    let count_before = plane_pixels(&with_crosshairs, Plane::Coronal);
+    harness.key_press(Key::C);
+    harness.run_steps(3);
+    let without_crosshairs = picture(&mut harness, "workbench-crosshairs-off");
+    assert!(plane_pixels(&without_crosshairs, Plane::Coronal) < count_before / 2);
+    harness.key_press(Key::C);
+    harness.run_steps(3);
+
+    // Invert grayscale flips image brightness.
+    let normal = picture(&mut harness, "workbench-normal");
+    harness.key_press(Key::I);
+    settle(&mut harness);
+    let inverted = picture(&mut harness, "workbench-inverted");
+    assert_ne!(normal, inverted);
+    harness.key_press(Key::I);
+    settle(&mut harness);
+
+    // Per-pane maximize button expands a single pane and restores the 4-pane grid.
+    harness.get_by_label("Maximize Axial view").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("3D view").is_none());
+    harness.get_by_label("Restore Axial view").click();
+    settle(&mut harness);
+    harness.get_by_label("3D view");
+
+    // 3D quick orientation button rotates the 3D volume.
+    let front_3d = picture(&mut harness, "workbench-3d-front");
+    harness.get_by_label("Left side").click();
+    settle(&mut harness);
+    let left_3d = picture(&mut harness, "workbench-3d-left");
+    assert_ne!(front_3d, left_3d);
+
+    // Right-edge slice scrubber moves the active slice directly.
+    let slice_before = harness.state().slice_number(Plane::Axial).unwrap();
+    let axial_rect = harness.get_by_label("Axial view").rect();
+    let scrub_pos = pos2(axial_rect.right() - 8.0, axial_rect.top() + 56.0);
+    harness.event(Event::PointerMoved(scrub_pos));
+    harness.step();
+    harness.event(Event::PointerButton {
+        pos: scrub_pos,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    harness.event(Event::PointerButton {
+        pos: scrub_pos,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run_steps(3);
+    let slice_after = harness.state().slice_number(Plane::Axial).unwrap();
+    assert_ne!(slice_before, slice_after);
+
+    // Collapsing both side panels widens the viewports and hides panel contents.
+    let width_with_panels = harness.get_by_label("Axial view").rect().width();
+    harness.key_press(Key::B);
+    harness.get_by_label("Toggle inspector panel").click();
+    settle(&mut harness);
+    let width_collapsed = harness.get_by_label("Axial view").rect().width();
+    assert!(width_collapsed > width_with_panels + 120.0);
+    picture(&mut harness, "workbench-collapsed");
+}
+
+#[test]
 fn single_images_open_in_one_pane() {
     let dir = TempDir::new("ui-stack");
     Image {
@@ -179,7 +282,7 @@ fn single_images_open_in_one_pane() {
     .write(&dir.path().join("xray"));
     // A single file opens the series it belongs to.
     let mut harness = start(vec![dir.path().join("xray")]);
-    harness.get_by_label_contains("Chest PA");
+    harness.get_by_label_contains("Chest PA, DX");
     assert!(harness.query_by_label("Sagittal").is_none());
     picture(&mut harness, "stack");
 }
@@ -205,7 +308,8 @@ fn one_wheel_notch_is_one_slice() {
     let mut harness = start(vec![dir.path().into()]);
     let view = |harness: &Harness<'_, App>| harness.state().slice_number(Plane::Axial);
     let before = view(&harness).unwrap();
-    harness.event(Event::PointerMoved(pos2(500.0, 250.0)));
+    let axial = harness.get_by_label("Axial view").rect().center();
+    harness.event(Event::PointerMoved(axial));
     harness.step();
     for _ in 0..3 {
         harness.event(Event::MouseWheel {
@@ -226,5 +330,6 @@ fn reports_can_be_read() {
     write_object(findings(), &dir.path().join("report"));
     let mut harness = start(vec![dir.path().into()]);
     harness.get_by_label_contains("No fracture.");
+    harness.get_by_label("Copy text");
     picture(&mut harness, "report");
 }
