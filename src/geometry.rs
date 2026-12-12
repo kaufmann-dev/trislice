@@ -87,7 +87,8 @@ pub fn check_spacing(poses: &[Pose], pixel: f64) -> Result<Spacing, &'static str
         return Err("Slices have large gaps, so 3D views are unavailable");
     }
     Ok(Spacing::Uneven {
-        slices: (span / median).round() as usize + 1,
+        // Never fewer than there are, so that no detail is lost.
+        slices: ((span / median).round() as usize + 1).max(poses.len()),
     })
 }
 

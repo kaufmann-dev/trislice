@@ -47,6 +47,8 @@ pub struct Image {
     /// Pixel height divided by pixel width.
     pub aspect: f64,
     pub pixels: Pixels,
+    /// Pixels to draw in white on top, in the size of the image.
+    pub overlay: Option<Arc<[bool]>>,
 }
 
 #[derive(Clone)]
@@ -456,6 +458,7 @@ fn load_stack(job: &Job, series: &Series, frames: &[Frame]) -> Result<(), Error>
             rows: format.rows,
             aspect: frame.spacing.map_or(1.0, |[row, column]| row / column),
             pixels,
+            overlay: decoder.overlay().map(Into::into),
         };
         job.send(Event::Image { index, image });
         Ok(())

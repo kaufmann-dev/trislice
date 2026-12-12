@@ -313,6 +313,78 @@ fn colour_and_inverted_images_are_stacks() {
     assert!(matches!(image.pixels, Pixels::Gray { inverted: true, .. }));
 }
 
+/// Real scanners write the same spacing and orientation with different rounding errors.
+#[test]
+fn rounding_errors_do_not_split_a_series() {
+    let dir = TempDir::new("rounding");
+    for z in 0..6 {
+        let error = f64::from(z % 3) * 4e-8;
+        Image {
+            spacing: [0.29976374 + error, 0.29976377],
+            orientation: [1.0, error, 0.0, 0.0, 1.0, -error],
+            ..slice(z, f64::from(z) * 2.0, 0)
+        }
+        .write(&dir.path().join(z.to_string()));
+    }
+    let scan = scan(dir.path());
+    assert_eq!(scan.series.len(), 1);
+    assert_eq!(scan.series[0].notice, None);
+    assert!(
+        matches!(&scan.series[0].content, Content::Volume(phases) if phases[0].frames.len() == 6)
+    );
+}
+
+#[test]
+fn overlays_are_read_and_reports_are_counted() {
+    let dir = TempDir::new("overlay");
+    let mut image = Image {
+        position: None,
+        ..Default::default()
+    }
+    .object();
+    let mut put = |element: u16, vr, value: dicom_core::PrimitiveValue| {
+        image.put(dicom_core::DataElement::new(
+            dicom_core::Tag(0x6000, element),
+            vr,
+            value,
+        ));
+    };
+    use dicom_core::VR;
+    put(0x0010, VR::US, 2u16.into());
+    put(0x0011, VR::US, 2u16.into());
+    put(
+        0x0050,
+        VR::SS,
+        dicom_core::PrimitiveValue::I16([2, 3].into_iter().collect()),
+    );
+    put(
+        0x3000,
+        VR::OW,
+        dicom_core::PrimitiveValue::U16([0b1001].into_iter().collect()),
+    );
+    write_object(image, &dir.path().join("image"));
+    write_object(
+        object(vec![dicom_core::DataElement::new(
+            tags::SOP_CLASS_UID,
+            VR::UI,
+            dicom_core::PrimitiveValue::from("1.2.840.10008.5.1.4.1.1.88.11"),
+        )]),
+        &dir.path().join("report"),
+    );
+    let scan = scan(dir.path());
+    assert_eq!(
+        (scan.series.len(), scan.reports, scan.unreadable),
+        (1, 1, 0)
+    );
+    let overlay = Decoder::open(&dir.path().join("image"))
+        .unwrap()
+        .overlay()
+        .unwrap();
+    let covered: Vec<usize> = (0..16).filter(|&pixel| overlay[pixel]).collect();
+    // Row 2, column 3 and the pixel diagonally below it.
+    assert_eq!(covered, [6, 11]);
+}
+
 /// Decodes the pydicom sample files: `TRISLICE_SAMPLES=<folder> cargo test`.
 #[test]
 fn sample_files_decode() {

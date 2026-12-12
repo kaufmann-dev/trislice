@@ -216,6 +216,7 @@ pub struct App {
     loader: Loader,
     series: Vec<Series>,
     unreadable: usize,
+    reports: usize,
     selected: Option<usize>,
     phase: usize,
     view: Option<View>,
@@ -257,6 +258,7 @@ impl App {
             loader: Loader::new(move || ctx.request_repaint()),
             series: Vec::new(),
             unreadable: 0,
+            reports: 0,
             selected: None,
             phase: 0,
             view: None,
@@ -395,6 +397,7 @@ impl App {
                 let index = wanted.or_else(largest).unwrap_or(0);
                 self.series = scan.series;
                 self.unreadable = scan.unreadable;
+                self.reports = scan.reports;
                 self.view = None;
                 self.select(index, 0);
             }
@@ -752,6 +755,12 @@ impl App {
                 }
                 if self.unreadable > 0 {
                     notes.push(format!("{} unreadable", count(self.unreadable, "file")));
+                }
+                if self.reports > 0 {
+                    notes.push(format!(
+                        "{} without images not shown",
+                        count(self.reports, "report")
+                    ));
                 }
                 if !notes.is_empty() {
                     let text = notes.join("  ·  ");

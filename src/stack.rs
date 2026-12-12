@@ -91,7 +91,7 @@ fn convert(image: &Image, window: Option<Window>, limit: usize) -> ColorImage {
     let every = image.columns.max(image.rows).div_ceil(limit.max(1));
     let (width, height) = (image.columns.div_ceil(every), image.rows.div_ceil(every));
     let source = |index: usize| (index / width) * every * image.columns + (index % width) * every;
-    let pixels = match &image.pixels {
+    let mut pixels: Vec<Color32> = match &image.pixels {
         Pixels::Gray {
             values,
             scale,
@@ -118,6 +118,13 @@ fn convert(image: &Image, window: Option<Window>, limit: usize) -> ColorImage {
             })
             .collect(),
     };
+    if let Some(overlay) = &image.overlay {
+        for (index, pixel) in pixels.iter_mut().enumerate() {
+            if overlay[source(index)] {
+                *pixel = Color32::WHITE;
+            }
+        }
+    }
     ColorImage::new([width, height], pixels)
 }
 
@@ -143,7 +150,17 @@ mod tests {
                 },
                 inverted,
             },
+            overlay: None,
         }
+    }
+
+    #[test]
+    fn overlays_are_drawn_on_top() {
+        let mut image = image(false);
+        image.overlay = Some([true, false, false, false, false, false, false, false].into());
+        let picture = convert(&image, None, 100);
+        assert_eq!(picture.pixels()[0], Color32::WHITE);
+        assert_ne!(picture.pixels()[1], Color32::WHITE);
     }
 
     #[test]

@@ -71,7 +71,8 @@ patient CDs work as they are. From a terminal, use `trislice <folder>`.
 ## Supported files
 
 - **Volumes:** series of single slices and multi-frame files, including tilted gantries and repeated phases.
-- **Other images:** X-rays, localizers, ultrasound and colour images open in a 2D view.
+- **Other images:** X-rays, localizers, ultrasound and colour images open in a 2D view, with their overlays.
+- **Reports:** written findings and dose reports are counted in the status bar, but not shown.
 - **Compression:** uncompressed, deflated, run-length, JPEG, JPEG Lossless, JPEG-LS, JPEG 2000 and HTJ2K. Lossy 12-bit
   JPEG is not supported.
 - **Graphics:** a driver with Vulkan, Metal, DirectX 12 or OpenGL ES 3. The whole volume has to fit into graphics memory.

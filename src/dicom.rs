@@ -181,6 +181,8 @@ pub struct Scan {
     pub series: Vec<Series>,
     /// DICOM files that could not be read.
     pub unreadable: usize,
+    /// Documents such as findings and dose reports, which contain no image.
+    pub reports: usize,
 }
 
 struct Header {
@@ -208,6 +210,7 @@ pub fn scan(paths: &[PathBuf], cancelled: &AtomicBool, progress: &AtomicUsize) -
     files.dedup();
 
     let unreadable = AtomicUsize::new(0);
+    let reports = AtomicUsize::new(0);
     let headers: Vec<Header> = files
         .par_iter()
         .filter_map(|path| {
@@ -216,7 +219,12 @@ pub fn scan(paths: &[PathBuf], cancelled: &AtomicBool, progress: &AtomicUsize) -
             }
             progress.fetch_add(1, Ordering::Relaxed);
             match guarded(|| read_header(path)) {
-                Ok(header) => header,
+                Ok(FileKind::Image(header)) => Some(*header),
+                Ok(FileKind::Report) => {
+                    reports.fetch_add(1, Ordering::Relaxed);
+                    None
+                }
+                Ok(FileKind::Other) => None,
                 Err(_) => {
                     unreadable.fetch_add(1, Ordering::Relaxed);
                     None
@@ -230,6 +238,7 @@ pub fn scan(paths: &[PathBuf], cancelled: &AtomicBool, progress: &AtomicUsize) -
     Some(Scan {
         series: group(headers),
         unreadable: unreadable.into_inner(),
+        reports: reports.into_inner(),
     })
 }
 
@@ -267,14 +276,29 @@ fn is_dicom(path: &Path) -> bool {
         && &start[128..] == b"DICM"
 }
 
-/// Reads everything but the pixels. Files without an image, such as reports, give `None`.
-fn read_header(path: &Path) -> Result<Option<Header>, Error> {
+/// What a DICOM file holds.
+enum FileKind {
+    Image(Box<Header>),
+    Report,
+    Other,
+}
+
+/// Reads everything but the pixels.
+fn read_header(path: &Path) -> Result<FileKind, Error> {
     let object = OpenFileOptions::new()
         .read_until(tags::PIXEL_DATA)
         .open_file(path)
         .map_err(|_| Error::Unreadable)?;
     let Some(format) = Format::read(&object) else {
-        return Ok(None);
+        // Structured reports and embedded PDF files.
+        let class = text(&object, tags::SOP_CLASS_UID);
+        let is_report = class.starts_with("1.2.840.10008.5.1.4.1.1.88.")
+            || class == "1.2.840.10008.5.1.4.1.1.104.1";
+        return Ok(if is_report {
+            FileKind::Report
+        } else {
+            FileKind::Other
+        });
     };
     let file: Arc<Path> = path.into();
     let instance = int(&object, tags::INSTANCE_NUMBER).unwrap_or(0);
@@ -350,7 +374,7 @@ fn read_header(path: &Path) -> Result<Option<Header>, Error> {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("  ");
-    Ok(Some(Header {
+    Ok(FileKind::Image(Box::new(Header {
         uid: text(&object, tags::SERIES_INSTANCE_UID),
         study_uid: text(&object, tags::STUDY_INSTANCE_UID),
         number: int(&object, tags::SERIES_NUMBER).unwrap_or(0),
@@ -367,7 +391,7 @@ fn read_header(path: &Path) -> Result<Option<Header>, Error> {
         format,
         window,
         frames,
-    }))
+    })))
 }
 
 fn item(object: &InMemDicomObject, tag: Tag, index: usize) -> Option<&InMemDicomObject> {
@@ -464,7 +488,7 @@ fn split_series(headers: Vec<Header>) -> Vec<Series> {
             let fits = |block: &&mut Block| {
                 let other = &block.frames[0];
                 block.format == header.format
-                    && other.spacing == frame.spacing
+                    && same_spacing(other.spacing, frame.spacing)
                     && match (other.pose, frame.pose) {
                         (Some(a), Some(b)) => a.same_orientation(&b),
                         (None, None) => true,
@@ -517,6 +541,15 @@ fn split_series(headers: Vec<Header>) -> Vec<Series> {
         });
     }
     series
+}
+
+/// Scanners round the same spacing differently from slice to slice.
+fn same_spacing(a: Option<[f64; 2]>, b: Option<[f64; 2]>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.iter().zip(b).all(|(a, b)| (a - b).abs() <= a * 1e-4),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 type Phases = (Vec<Phase>, Option<String>);
@@ -719,6 +752,41 @@ impl Decoder {
             .iter()
             .flat_map(|&pixel| convert(pixel))
             .collect())
+    }
+
+    /// Pixels covered by graphics or text that is stored apart from the image.
+    pub fn overlay(&self) -> Option<Vec<bool>> {
+        let (columns, rows) = (self.format.columns, self.format.rows);
+        let mut mask = vec![false; columns * rows];
+        for group in (0x6000..=0x601E).step_by(2) {
+            let find = |element| self.object.get(Tag(group, element));
+            let size = |element| find(element)?.to_int::<usize>().ok();
+            let (Some(height), Some(width), Some(data)) =
+                (size(0x0010), size(0x0011), find(0x3000))
+            else {
+                continue;
+            };
+            let Ok(data) = data.to_bytes() else {
+                continue;
+            };
+            // The position of the first overlay pixel, as row and column starting at 1.
+            let origin = find(0x0050).and_then(|element| element.to_multi_int::<i64>().ok());
+            let (top, left) = match origin.as_deref() {
+                Some(&[row, column, ..]) => (row - 1, column - 1),
+                _ => (0, 0),
+            };
+            for bit in 0..(width * height).min(data.len() * 8) {
+                if data[bit / 8] >> (bit % 8) & 1 == 0 {
+                    continue;
+                }
+                let column = (bit % width) as i64 + left;
+                let row = (bit / width) as i64 + top;
+                if (0..columns as i64).contains(&column) && (0..rows as i64).contains(&row) {
+                    mask[row as usize * columns + column as usize] = true;
+                }
+            }
+        }
+        mask.contains(&true).then_some(mask)
     }
 
     /// Uncompressed little-endian samples of one frame, checked to be complete.
