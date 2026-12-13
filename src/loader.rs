@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -12,7 +12,10 @@ use std::{
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
-    dicom::{Content, Decoder, Error, Frame, Packing, Phase, Scan, Series, guarded, scan},
+    dicom::{
+        Content, Decoder, Error, Frame, Packing, Phase, Scan, Series, Source, guarded, scan,
+        scan_bytes,
+    },
     geometry::{Grid, Spacing},
     volume::{Bricks, Scale, Slice, Window, resample},
 };
@@ -125,6 +128,17 @@ impl Loader {
         });
     }
 
+    pub fn scan_memory(&mut self, name: &'static str, bytes: &'static [u8]) {
+        let job = self.start();
+        self.found = Arc::default();
+        std::thread::spawn(move || {
+            let result = scan_bytes(name, bytes);
+            if !job.is_cancelled() {
+                job.send(Event::Scanned(result));
+            }
+        });
+    }
+
     /// Loads a series. `phase` picks one of the repeats of a volume.
     pub fn load(&mut self, series: &Series, phase: usize) {
         let job = self.start();
@@ -178,33 +192,33 @@ impl Job {
     }
 }
 
-/// Opens files on demand. A file that holds several frames is opened once and shared.
+/// Opens sources on demand. A source that holds several frames is opened once and shared.
 struct Files {
-    shared: HashMap<Arc<Path>, OnceLock<Option<Arc<Decoder>>>>,
+    shared: HashMap<Source, OnceLock<Option<Arc<Decoder>>>>,
 }
 
 impl Files {
     fn new(frames: &[Frame]) -> Self {
-        let mut counts: HashMap<&Arc<Path>, usize> = HashMap::new();
+        let mut counts: HashMap<&Source, usize> = HashMap::new();
         for frame in frames {
-            *counts.entry(&frame.file).or_default() += 1;
+            *counts.entry(&frame.source).or_default() += 1;
         }
         Self {
             shared: counts
                 .into_iter()
                 .filter(|&(_, count)| count > 1)
-                .map(|(file, _)| (file.clone(), OnceLock::new()))
+                .map(|(source, _)| (source.clone(), OnceLock::new()))
                 .collect(),
         }
     }
 
-    fn open(&self, file: &Arc<Path>) -> Result<Arc<Decoder>, Error> {
-        match self.shared.get(file) {
+    fn open(&self, source: &Source) -> Result<Arc<Decoder>, Error> {
+        match self.shared.get(source) {
             Some(slot) => slot
-                .get_or_init(|| guarded(|| Decoder::open(file)).ok().map(Arc::new))
+                .get_or_init(|| guarded(|| Decoder::open_source(source)).ok().map(Arc::new))
                 .clone()
                 .ok_or(Error::Unreadable),
-            None => Decoder::open(file).map(Arc::new),
+            None => Decoder::open_source(source).map(Arc::new),
         }
     }
 }
@@ -254,7 +268,10 @@ fn load_volume(job: &Job, series: &Series, phase: &Phase) -> Result<(), Error> {
     let files = Files::new(frames);
     let decode = |index: usize, convert: &(dyn Fn(i64) -> i16 + Sync)| -> Result<Slice, Error> {
         let frame = &frames[index];
-        let slice: Slice = files.open(&frame.file)?.gray(frame.index, convert)?.into();
+        let slice: Slice = files
+            .open(&frame.source)?
+            .gray(frame.index, convert)?
+            .into();
         (slice.len() >= pixels)
             .then_some(slice)
             .ok_or(Error::Incomplete)
@@ -377,7 +394,7 @@ fn load_wide(
         let frame = &frames[index];
         let [slope, intercept] = frame.rescale;
         let values = files
-            .open(&frame.file)?
+            .open(&frame.source)?
             .gray(frame.index, |raw| (raw as f64 * slope + intercept) as f32)?;
         let _ = slots[index].set(values);
         Ok(())
@@ -409,7 +426,7 @@ fn load_stack(job: &Job, series: &Series, frames: &[Frame]) -> Result<(), Error>
     let files = Files::new(frames);
     let failed = outward(job, frames.len(), 0, |index| {
         let frame = &frames[index];
-        let decoder = files.open(&frame.file)?;
+        let decoder = files.open(&frame.source)?;
         let format = &decoder.format;
         let pixels = if format.is_color() {
             let rgb = decoder.rgb(frame.index)?;

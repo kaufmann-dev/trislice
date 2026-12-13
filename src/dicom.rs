@@ -2,8 +2,10 @@
 
 use std::{
     borrow::Cow,
+    fmt,
     fs::File,
-    io::Read,
+    hash::{Hash, Hasher},
+    io::{Cursor, Read},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -113,10 +115,65 @@ impl Format {
     }
 }
 
+/// Where a DICOM object lives: a file on disk or bundled bytes in memory.
+#[derive(Clone)]
+pub enum Source {
+    File(Arc<Path>),
+    Memory {
+        name: &'static str,
+        bytes: &'static [u8],
+    },
+}
+
+impl Source {
+    pub fn matches_path(&self, path: &Path) -> bool {
+        matches!(self, Self::File(file) if &**file == path)
+    }
+
+    pub fn is_memory(&self) -> bool {
+        matches!(self, Self::Memory { .. })
+    }
+}
+
+impl fmt::Debug for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(path) => f.debug_tuple("File").field(path).finish(),
+            Self::Memory { name, bytes } => f
+                .debug_struct("Memory")
+                .field("name", name)
+                .field("len", &bytes.len())
+                .finish(),
+        }
+    }
+}
+
+impl PartialEq for Source {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::File(a), Self::File(b)) => a == b,
+            (Self::Memory { name: a, .. }, Self::Memory { name: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Source {}
+
+impl Hash for Source {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Self::File(path) => path.hash(state),
+            Self::Memory { name, .. } => name.hash(state),
+        }
+    }
+}
+
 /// One image: a whole file, or one frame of a multi-frame file.
 #[derive(Clone, Debug)]
 pub struct Frame {
-    pub file: Arc<Path>,
+    pub source: Source,
     pub index: u32,
     pub pose: Option<Pose>,
     /// Distance between rows and between columns.
@@ -170,11 +227,20 @@ impl Series {
     }
 
     pub fn contains(&self, path: &Path) -> bool {
-        let matches = |frames: &[Frame]| frames.iter().any(|frame| &*frame.file == path);
+        let matches = |frames: &[Frame]| frames.iter().any(|frame| frame.source.matches_path(path));
         match &self.content {
             Content::Volume(phases) => phases.iter().any(|phase| matches(&phase.frames)),
             Content::Stack(frames) => matches(frames),
             Content::Report { file, .. } => &**file == path,
+        }
+    }
+
+    pub fn is_bundled(&self) -> bool {
+        let bundled = |frames: &[Frame]| frames.iter().any(|frame| frame.source.is_memory());
+        match &self.content {
+            Content::Volume(phases) => phases.iter().any(|phase| bundled(&phase.frames)),
+            Content::Stack(frames) => bundled(frames),
+            Content::Report { .. } => false,
         }
     }
 
@@ -260,6 +326,29 @@ pub fn scan(paths: &[PathBuf], cancelled: &AtomicBool, progress: &AtomicUsize) -
     })
 }
 
+/// Reads an in-memory DICOM object (such as a bundled multi-frame example scan).
+pub fn scan_bytes(name: &'static str, bytes: &'static [u8]) -> Scan {
+    let source = Source::Memory { name, bytes };
+    let mut series = Vec::new();
+    let mut unreadable = 0;
+    let mut documents = 0;
+    match guarded(|| read_header_bytes(source)) {
+        Ok(FileKind::Image(header)) => {
+            series = group(vec![*header]);
+            series.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
+        }
+        Ok(FileKind::Report(report)) => series.push(*report),
+        Ok(FileKind::Document) => documents = 1,
+        Ok(FileKind::Other) => {}
+        Err(_) => unreadable = 1,
+    }
+    Scan {
+        series,
+        unreadable,
+        documents,
+    }
+}
+
 /// Damaged files must never take the app down, so a panic in a decoder is an ordinary error.
 pub fn guarded<T>(work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or(Err(Error::Incomplete))
@@ -302,23 +391,38 @@ enum FileKind {
     Other,
 }
 
-/// Reads everything but the pixels.
+/// Reads everything but the pixels from a file on disk.
 fn read_header(path: &Path) -> Result<FileKind, Error> {
     let object = OpenFileOptions::new()
         .read_until(tags::PIXEL_DATA)
         .open_file(path)
         .map_err(|_| Error::Unreadable)?;
+    read_header_object(Source::File(path.into()), object)
+}
+
+/// Reads everything but the pixels from bundled bytes in memory.
+fn read_header_bytes(source: Source) -> Result<FileKind, Error> {
+    let Source::Memory { bytes, .. } = source else {
+        return Err(Error::Unreadable);
+    };
+    let object = OpenFileOptions::new()
+        .read_until(tags::PIXEL_DATA)
+        .from_reader(Cursor::new(bytes))
+        .map_err(|_| Error::Unreadable)?;
+    read_header_object(source, object)
+}
+
+fn read_header_object(source: Source, object: DefaultDicomObject) -> Result<FileKind, Error> {
     let Some(format) = Format::read(&object) else {
         let class = text(&object, tags::SOP_CLASS_UID);
         return Ok(if class == uids::ENCAPSULATED_PDF_STORAGE {
             FileKind::Document
-        } else if let Some(report) = Report::read(&object) {
-            FileKind::Report(Box::new(report_series(path, &object, report)))
+        } else if let (Source::File(path), Some(report)) = (source, Report::read(&object)) {
+            FileKind::Report(Box::new(report_series(&path, &object, report)))
         } else {
             FileKind::Other
         });
     };
-    let file: Arc<Path> = path.into();
     let instance = int(&object, tags::INSTANCE_NUMBER).unwrap_or(0);
     let count = int(&object, tags::NUMBER_OF_FRAMES).unwrap_or(1).max(1) as u32;
 
@@ -347,7 +451,7 @@ fn read_header(path: &Path) -> Result<FileKind, Error> {
             let transform = tags::PIXEL_VALUE_TRANSFORMATION_SEQUENCE;
             let rescale = |tag| find(transform, tag).map(|values| values[0]);
             Frame {
-                file: file.clone(),
+                source: source.clone(),
                 index,
                 pose: position
                     .zip(orientation)
@@ -725,6 +829,23 @@ pub struct Decoder {
 impl Decoder {
     pub fn open(path: &Path) -> Result<Self, Error> {
         let object = dicom_object::open_file(path).map_err(|_| Error::Unreadable)?;
+        Self::from_object(object)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let object =
+            dicom_object::from_reader(Cursor::new(bytes)).map_err(|_| Error::Unreadable)?;
+        Self::from_object(object)
+    }
+
+    pub fn open_source(source: &Source) -> Result<Self, Error> {
+        match source {
+            Source::File(path) => Self::open(path),
+            Source::Memory { bytes, .. } => Self::from_bytes(bytes),
+        }
+    }
+
+    fn from_object(object: DefaultDicomObject) -> Result<Self, Error> {
         let format = Format::read(&object).ok_or(Error::Incomplete)?;
         Ok(Self { object, format })
     }

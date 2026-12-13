@@ -7,6 +7,7 @@ use dicom_dictionary_std::tags;
 use glam::DVec3;
 use trislice::{
     dicom::{Content, Decoder, Scan, Series},
+    example,
     geometry::Spacing,
     loader::{Event, Loader, Pixels},
     report::Line,
@@ -480,4 +481,64 @@ fn sample_files_decode() {
     }
     let truncated = Decoder::open(&folder.join("MR_truncated.dcm"));
     assert!(truncated.is_err() || truncated.unwrap().gray(0, |value| value).is_err());
+}
+
+#[test]
+fn example_skull_decodes_as_a_valid_ct_volume() {
+    let mut loader = Loader::new(|| {});
+    loader.scan_memory(example::NAME, example::DICOM);
+    let Some(Event::Scanned(scan)) = loader.wait() else {
+        panic!("expected a scan result");
+    };
+    assert_eq!(scan.unreadable, 0);
+    assert_eq!(scan.documents, 0);
+    assert_eq!(scan.series.len(), 1);
+
+    let series = &scan.series[0];
+    assert!(series.is_ct());
+    assert!(series.is_bundled());
+    assert_eq!(series.patient, "Visible Human Male");
+    assert_eq!(series.study, "Example Head CT");
+    assert_eq!(series.images(), 231);
+    assert_eq!(
+        series.window,
+        Some(Window {
+            center: 400.0,
+            width: 1800.0,
+        })
+    );
+
+    let loaded = load(series, 0);
+    assert_eq!(loaded.damaged, 0);
+    assert_eq!(loaded.volume.grid.dims, [200, 240, 231]);
+    assert_eq!(
+        loaded.window,
+        Window {
+            center: 400.0,
+            width: 1800.0
+        }
+    );
+    assert_eq!(
+        loaded.volume.slices.iter().filter(|s| s.is_some()).count(),
+        231
+    );
+    assert!(!loaded.bricks.ranges.is_empty());
+
+    // Confirm real Hounsfield Units: exterior air near -1024 HU and cortical bone well above 1000 HU.
+    let mid = loaded.volume.slices[115]
+        .as_ref()
+        .expect("mid slice loaded");
+    let min_hu = mid
+        .iter()
+        .map(|&v| loaded.volume.scale.to_real(v))
+        .fold(f64::INFINITY, f64::min);
+    let max_hu = mid
+        .iter()
+        .map(|&v| loaded.volume.scale.to_real(v))
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        min_hu <= -1000.0,
+        "expected air near -1024 HU, got {min_hu}"
+    );
+    assert!(max_hu >= 1000.0, "expected bone >= 1000 HU, got {max_hu}");
 }

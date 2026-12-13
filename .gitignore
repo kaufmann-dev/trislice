@@ -1,3 +1,4 @@
 /target
 /dist
 *.dcm
+!assets/example-skull.dcm

@@ -12,6 +12,7 @@ use glam::{DVec2, DVec3};
 
 use crate::{
     dicom::{Content, Series},
+    example,
     geometry::{Plane, direction_label},
     loader::{Event, Loader, Pixels},
     render::{GpuVolume, PlaneView, Renderer, SolidView},
@@ -349,6 +350,18 @@ impl App {
         self.loader.scan(paths);
     }
 
+    pub fn open_example(&mut self) {
+        self.wanted = None;
+        self.error = None;
+        self.scanning = true;
+        self.loading = false;
+        self.loader.scan_memory(example::NAME, example::DICOM);
+    }
+
+    fn is_example(&self) -> bool {
+        self.series.iter().any(Series::is_bundled)
+    }
+
     fn pick_folder(&self, ctx: &egui::Context) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title("Open DICOM folder")
@@ -674,14 +687,15 @@ impl App {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let total_width = ui.available_width();
-        let show_breadcrumb = total_width >= 1040.0;
+        let show_breadcrumb = total_width >= 1120.0;
         let has_series = !self.series.is_empty();
+        let has_volume = matches!(self.view, Some(View::Volume(_)));
         let has_inspector = matches!(self.view, Some(View::Volume(_) | View::Stack(_)));
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
 
-            // Left zone: brand mark, sidebar toggle, open folder, optional breadcrumb.
+            // Left zone: brand mark, sidebar toggle, open folder, example scan, optional breadcrumb.
             let (mark_rect, _) = ui.allocate_exact_size(vec2(20.0, 28.0), Sense::hover());
             ui::paint_icon(
                 ui.painter(),
@@ -708,6 +722,17 @@ impl App {
             {
                 self.pick_folder(ui.ctx());
             }
+            let example_tip = "Open built-in example skull CT scan";
+            let example_clicked = if total_width >= 920.0 || !has_volume {
+                ui::action_button(ui, Some(Icon::Skull), "Example", false, None)
+                    .on_hover_text(example_tip)
+                    .clicked()
+            } else {
+                ui::icon_button(ui, Icon::Skull, "Example", false, example_tip).clicked()
+            };
+            if example_clicked {
+                self.open_example();
+            }
 
             if show_breadcrumb && let Some(index) = self.selected {
                 let series = &self.series[index];
@@ -733,7 +758,7 @@ impl App {
                     &series.description
                 };
                 let tooltip = format!("{}  ·  {}\n{}", series.patient, series.study, title);
-                let max_w = 180.0_f32.min((total_width - 860.0).max(90.0));
+                let max_w = 180.0_f32.min((total_width - 940.0).max(90.0));
                 ui.allocate_ui_with_layout(
                     vec2(max_w, 22.0),
                     Layout::left_to_right(Align::Center),
@@ -893,7 +918,26 @@ impl App {
                         clicked = Some(index);
                     }
                 }
-                ui.add_space(10.0);
+                if self.is_example() {
+                    ui.add_space(12.0);
+                    draw_hairline(ui);
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(12, 10))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.label(RichText::new("EXAMPLE SCAN").size(10.0).color(theme::MUTED));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(example::ATTRIBUTION)
+                                        .size(11.0)
+                                        .color(theme::MUTED),
+                                )
+                                .wrap(),
+                            );
+                        });
+                } else {
+                    ui.add_space(10.0);
+                }
             });
         if let Some(index) = clicked
             && (self.selected != Some(index) || self.view.is_none())
@@ -1263,7 +1307,9 @@ impl App {
                         "Drag: pan  ·  Right-drag: window  ·  Ctrl/Cmd + wheel: zoom"
                     }
                     Some(View::Report) => "Select text to copy, or use Copy text in header",
-                    None => "Offline DICOM viewer  ·  Drop a folder or press Open folder…",
+                    None => {
+                        "Offline DICOM viewer  ·  Drop a folder, press Open folder…, or try the example scan"
+                    }
                 };
                 ui.add(
                     egui::Label::new(RichText::new(hint).size(11.5).color(theme::MUTED)).truncate(),
@@ -1352,8 +1398,14 @@ impl App {
         let area = ui.max_rect();
         ui.painter().rect_filled(area, 0.0, theme::BACKGROUND);
 
-        let card_h = if self.error.is_some() { 268.0 } else { 216.0 };
-        let card_size = vec2(436.0_f32.min(area.width() - 32.0), card_h);
+        let card_h = if self.scanning || self.loading {
+            172.0
+        } else if self.error.is_some() {
+            372.0
+        } else {
+            320.0
+        };
+        let card_size = vec2(456.0_f32.min(area.width() - 32.0), card_h);
         let card_rect = Align2::CENTER_CENTER.align_size_within_rect(card_size, area);
         ui.scope_builder(UiBuilder::new().max_rect(card_rect), |ui| {
             egui::Frame::new()
@@ -1459,6 +1511,23 @@ impl App {
                             .clicked()
                             {
                                 self.pick_folder(ui.ctx());
+                            }
+                            ui.add_space(14.0);
+                            draw_hairline(ui);
+                            ui.add_space(12.0);
+                            if ui::example_card(
+                                ui,
+                                "Try example scan",
+                                "CT",
+                                modality_colors("CT"),
+                                "Human skull · 3D volume & cross-sections · Built-in",
+                            )
+                            .on_hover_text(
+                                "Open a built-in 3D human skull CT scan — no files needed",
+                            )
+                            .clicked()
+                            {
+                                self.open_example();
                             }
                         }
                     });

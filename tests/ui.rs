@@ -11,11 +11,7 @@ use trislice::{app::App, geometry::Plane, theme};
 
 const SIZE: Vec2 = vec2(1280.0, 860.0);
 
-fn start(paths: Vec<PathBuf>) -> Harness<'static, App> {
-    let mut harness = Harness::builder()
-        .with_size(SIZE)
-        .wgpu()
-        .build_eframe(|cc| App::new(cc, paths).unwrap());
+fn wait_until_ready(harness: &mut Harness<'_, App>) {
     for _ in 0..3000 {
         harness.step();
         if !harness.state().is_busy() {
@@ -24,7 +20,15 @@ fn start(paths: Vec<PathBuf>) -> Harness<'static, App> {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(!harness.state().is_busy(), "loading never finished");
-    settle(&mut harness);
+    settle(harness);
+}
+
+fn start(paths: Vec<PathBuf>) -> Harness<'static, App> {
+    let mut harness = Harness::builder()
+        .with_size(SIZE)
+        .wgpu()
+        .build_eframe(|cc| App::new(cc, paths).unwrap());
+    wait_until_ready(&mut harness);
     harness
 }
 
@@ -77,12 +81,40 @@ fn plane_pixels(picture: &image::RgbaImage, plane: Plane) -> usize {
 fn starts_empty_and_reports_folders_without_images() {
     let mut harness = start(Vec::new());
     harness.get_by_label("Drop a DICOM folder here");
+    harness.get_by_label("Try example scan");
     picture(&mut harness, "empty");
 
     let dir = TempDir::new("ui-nothing");
     let mut harness = start(vec![dir.path().into()]);
     harness.get_by_label("No DICOM images were found here");
+    harness.get_by_label("Try example scan");
     picture(&mut harness, "nothing-found");
+}
+
+#[test]
+fn example_scan_opens_from_empty_screen() {
+    let mut harness = start(Vec::new());
+    harness.get_by_label("Try example scan").click();
+    wait_until_ready(&mut harness);
+
+    harness.get_by_label_contains("Visible Human Male");
+    harness.get_by_label_contains("231 slices");
+    harness.get_by_label_contains("Courtesy of the U.S. National Library of Medicine");
+    let shot = picture(&mut harness, "example-skull");
+    assert!(
+        Plane::ALL
+            .into_iter()
+            .all(|plane| plane_pixels(&shot, plane) > 300)
+    );
+
+    // Clicking Example in the toolbar from another scan switches cleanly to the built-in skull.
+    let dir = TempDir::new("ui-example-toolbar");
+    write_head(dir.path(), 96, 80);
+    let mut harness = start(vec![dir.path().into()]);
+    harness.get_by_label_contains("Phantom, Test");
+    harness.get_by_label("Example").click();
+    wait_until_ready(&mut harness);
+    harness.get_by_label_contains("Visible Human Male");
 }
 
 #[test]
@@ -289,12 +321,17 @@ fn single_images_open_in_one_pane() {
 
 #[test]
 fn the_smallest_window_is_usable() {
+    let mut empty = start(Vec::new());
+    empty.set_size(vec2(820.0, 560.0));
+    settle(&mut empty);
+    assert!(empty.get_by_label("Try example scan").rect().bottom() <= 560.0);
+
     let dir = TempDir::new("ui-small");
     write_head(dir.path(), 96, 80);
     let mut harness = start(vec![dir.path().into()]);
     harness.set_size(vec2(820.0, 560.0));
     settle(&mut harness);
-    for label in ["Reset", "Controls", "MIP"] {
+    for label in ["Example", "Reset", "Controls", "MIP"] {
         let right = harness.get_by_label(label).rect().right();
         assert!(right <= 820.0, "{label} ends at {right}");
     }

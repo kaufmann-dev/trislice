@@ -32,6 +32,7 @@ pub enum Icon {
     AlertCircle,
     WarningTriangle,
     Close,
+    Skull,
 }
 
 #[derive(Clone, Copy)]
@@ -367,6 +368,31 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.line_segment([p(0.24, 0.24), p(0.76, 0.76)], stroke);
             painter.line_segment([p(0.76, 0.24), p(0.24, 0.76)], stroke);
         }
+        Icon::Skull => {
+            // Geometric skull outline: rounded cranium dome, twin orbits, nasal notch, teeth.
+            let mut contour = Vec::with_capacity(18);
+            let steps = 10usize;
+            for i in 0..=steps {
+                let a = std::f32::consts::PI * (1.0 - i as f32 / steps as f32);
+                contour.push(p(0.50 + 0.34 * a.cos(), 0.44 - 0.31 * a.sin()));
+            }
+            contour.extend([
+                p(0.80, 0.58),
+                p(0.70, 0.67),
+                p(0.68, 0.86),
+                p(0.32, 0.86),
+                p(0.30, 0.67),
+                p(0.20, 0.58),
+            ]);
+            painter.add(Shape::closed_line(contour, stroke));
+            let eye_r = (s * 0.085).clamp(1.2, 2.0);
+            painter.circle_filled(p(0.36, 0.46), eye_r, color);
+            painter.circle_filled(p(0.64, 0.46), eye_r, color);
+            let detail = Stroke::new((s * 0.08).clamp(1.0, 1.5), color);
+            painter.line_segment([p(0.50, 0.56), p(0.50, 0.65)], detail);
+            painter.line_segment([p(0.44, 0.74), p(0.44, 0.86)], detail);
+            painter.line_segment([p(0.56, 0.74), p(0.56, 0.86)], detail);
+        }
     }
 }
 
@@ -475,6 +501,111 @@ pub fn action_button(
             theme::MUTED,
         );
     }
+    response
+}
+
+/// Interactive flat card row for launching the built-in example scan from the empty state.
+pub fn example_card(
+    ui: &mut Ui,
+    title: &str,
+    badge_text: &str,
+    badge_colors: (Color32, Color32, Color32),
+    subtitle: &str,
+) -> Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 58.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+
+    let (fill, border, chevron_color) = if response.hovered() {
+        (theme::HOVERED, theme::BORDER, theme::TEXT)
+    } else {
+        (theme::CONTROL, theme::BORDER_SUBTLE, theme::MUTED)
+    };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        theme::RADIUS,
+        fill,
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            theme::RADIUS,
+            Stroke::new(2.0, theme::FOCUS),
+            StrokeKind::Inside,
+        );
+    }
+
+    let well = Rect::from_min_size(
+        pos2(rect.left() + 11.0, rect.center().y - 18.0),
+        vec2(36.0, 36.0),
+    );
+    painter.rect(
+        well,
+        theme::RADIUS_SM,
+        theme::WELL,
+        Stroke::new(1.0, theme::BORDER_SUBTLE),
+        StrokeKind::Inside,
+    );
+    paint_icon(
+        painter,
+        Rect::from_center_size(well.center(), vec2(20.0, 20.0)),
+        Icon::Skull,
+        theme::TEXT,
+    );
+
+    let chevron =
+        Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(14.0, 14.0));
+    paint_icon(painter, chevron, Icon::ChevronRight, chevron_color);
+
+    let text_x = well.right() + 11.0;
+    let max_text_w = (chevron.left() - 8.0 - text_x).max(40.0);
+
+    let title_galley =
+        painter.layout_no_wrap(title.into(), FontId::proportional(13.0), theme::TEXT);
+    let title_y = rect.top() + 19.0;
+    painter.galley(
+        pos2(text_x, title_y - title_galley.size().y * 0.5),
+        title_galley.clone(),
+        theme::TEXT,
+    );
+
+    let (fg, bg, bdr) = badge_colors;
+    let badge_galley = painter.layout_no_wrap(badge_text.into(), FontId::monospace(10.5), fg);
+    let badge_w = badge_galley.size().x + 10.0;
+    let badge_x = text_x + title_galley.size().x + 7.0;
+    if badge_x + badge_w <= chevron.left() - 6.0 {
+        let badge_rect =
+            Rect::from_center_size(pos2(badge_x + badge_w * 0.5, title_y), vec2(badge_w, 17.0));
+        painter.rect(
+            badge_rect,
+            theme::RADIUS_SM,
+            bg,
+            Stroke::new(1.0, bdr),
+            StrokeKind::Inside,
+        );
+        painter.galley(
+            badge_rect.center() - badge_galley.size() * 0.5,
+            badge_galley,
+            fg,
+        );
+    }
+
+    let mut sub_job = egui::text::LayoutJob::simple_singleline(
+        subtitle.into(),
+        FontId::proportional(11.5),
+        theme::MUTED,
+    );
+    sub_job.wrap = egui::text::TextWrapping::truncate_at_width(max_text_w);
+    let sub_galley = painter.layout_job(sub_job);
+    painter.galley(
+        pos2(text_x, rect.top() + 39.0 - sub_galley.size().y * 0.5),
+        sub_galley,
+        theme::MUTED,
+    );
+
     response
 }
 

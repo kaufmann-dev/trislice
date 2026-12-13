@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod dicom;
+pub mod example;
 pub mod geometry;
 pub mod loader;
 pub mod render;

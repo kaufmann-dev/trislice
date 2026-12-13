@@ -55,6 +55,10 @@ If you used a browser and see the warning:
 Choose **Open folder…** or drop a folder onto the window. Subfolders are searched too, and file names do not matter, so
 patient CDs work as they are. From a terminal, use `trislice <folder>`.
 
+No scans on hand? Click **Try example scan** on the start screen (or **Example** in the toolbar) to open a built-in 3D
+human skull CT scan offline — a resampled subset of the Visible Human Male CT dataset, Courtesy of the U.S. National
+Library of Medicine (not endorsed by NLM).
+
 ## Controls
 
 | Action                       | Image planes            | 3D view             |
