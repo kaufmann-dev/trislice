@@ -9,7 +9,7 @@ saves nothing.
 
 > **Not a medical device.** Trislice is not validated for diagnosis or treatment decisions.
 
-![Trislice showing a synthetic head scan](assets/screenshot.png)
+![Trislice showing the built-in human skull CT scan](assets/screenshot.png)
 
 ## Install
 

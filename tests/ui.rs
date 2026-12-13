@@ -100,6 +100,15 @@ fn example_scan_opens_from_empty_screen() {
     harness.get_by_label_contains("Visible Human Male");
     harness.get_by_label_contains("231 slices");
     harness.get_by_label_contains("Courtesy of the U.S. National Library of Medicine");
+    let solid = harness.get_by_label("3D view").rect().center();
+    drag(
+        &mut harness,
+        solid,
+        vec2(-60.0, 14.0),
+        PointerButton::Primary,
+    );
+    harness.event(Event::PointerGone);
+    settle(&mut harness);
     let shot = picture(&mut harness, "example-skull");
     assert!(
         Plane::ALL
