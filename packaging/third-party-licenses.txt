@@ -1548,39 +1548,6 @@ THIS SOFTWARE.
 MIT License
 
 Used by:
-- winresource 0.1.34 (https://github.com/BenjaminRi/winresource)
-
-Copyright 2016 Max Resch
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-
-================================================================================
-MIT License
-
-Used by:
 - uds_windows 1.2.1 (https://github.com/haraldh/rust_uds_windows)
 
     MIT License
@@ -3763,6 +3730,39 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
+- winresource 0.1.34 (https://github.com/BenjaminRi/winresource)
+
+Copyright 2016 Max Resch
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+================================================================================
+MIT License
+
+Used by:
 - synstructure 0.14.0 (https://github.com/mystor/synstructure)
 
 Copyright 2016 Nika Layzell
@@ -4442,7 +4442,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-- trislice 0.2.0 (https://github.com/kaufmann-dev/trislice)
+- trislice 0.2.1 (https://github.com/kaufmann-dev/trislice)
 - accesskit 0.25.2 (https://github.com/AccessKit/accesskit)
 - accesskit_atspi_common 0.21.2 (https://github.com/AccessKit/accesskit)
 - accesskit_consumer 0.39.3 (https://github.com/AccessKit/accesskit)
@@ -5630,3 +5630,4 @@ the following restrictions:
     misrepresented as being the original software.
 
 3. This notice may not be removed or altered from any source distribution.
+

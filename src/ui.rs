@@ -55,32 +55,66 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
 
     match icon {
         Icon::BrandMark => {
-            // Three stacked isometric slices matching assets/icon.png (Axial, Coronal, Sagittal).
-            let diamond = |cy: f32| {
-                vec![
-                    p(0.50, cy - 0.19),
-                    p(0.92, cy),
-                    p(0.50, cy + 0.19),
-                    p(0.08, cy),
-                ]
-            };
-            let cut = Stroke::new((s * 0.08).clamp(1.2, 3.0), theme::BACKGROUND);
-            for (cy, plane) in [
-                (0.73, Plane::Sagittal),
-                (0.51, Plane::Coronal),
-                (0.29, Plane::Axial),
-            ] {
-                let pts = diamond(cy);
-                painter.add(Shape::convex_polygon(
-                    pts,
-                    theme::plane_color(plane),
-                    if plane == Plane::Sagittal {
-                        Stroke::NONE
-                    } else {
-                        cut
-                    },
+            // Axial CT skull & brain slice with MPR crosshairs and amber corner brackets
+            // matching assets/icon.png.
+            let axial = theme::plane_color(Plane::Axial);
+            let coronal = theme::plane_color(Plane::Coronal);
+            let sagittal = theme::plane_color(Plane::Sagittal);
+            let bracket_stroke = Stroke::new((s * 0.065).clamp(1.1, 2.8), axial);
+            let skull_stroke = Stroke::new((s * 0.085).clamp(1.3, 3.6), theme::TEXT);
+            let cross_cut = Stroke::new((s * 0.095).clamp(1.6, 4.0), theme::BACKGROUND);
+            let cross_h = Stroke::new((s * 0.048).clamp(1.0, 2.2), coronal);
+            let cross_v = Stroke::new((s * 0.048).clamp(1.0, 2.2), sagittal);
+
+            // Four viewport corner brackets.
+            for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let cx = 0.5 + sx * 0.40;
+                let cy = 0.5 + sy * 0.40;
+                let arm = 0.17;
+                painter.add(Shape::line(
+                    vec![p(cx - sx * arm, cy), p(cx, cy), p(cx, cy - sy * arm)],
+                    bracket_stroke,
                 ));
             }
+
+            // Axial brain interior + bright cortical skull oval.
+            let ellipse_pts = |rx: f32, ry: f32, steps: usize| -> Vec<Pos2> {
+                (0..steps)
+                    .map(|i| {
+                        let a = std::f32::consts::TAU * (i as f32) / (steps as f32);
+                        p(0.5 + rx * a.cos(), 0.5 + ry * a.sin())
+                    })
+                    .collect()
+            };
+            painter.add(Shape::convex_polygon(
+                ellipse_pts(0.20, 0.26, 24),
+                Color32::from_rgb(88, 103, 126),
+                Stroke::NONE,
+            ));
+            painter.add(Shape::convex_polygon(
+                ellipse_pts(0.08, 0.12, 16),
+                theme::BACKGROUND,
+                Stroke::NONE,
+            ));
+            painter.add(Shape::closed_line(
+                ellipse_pts(0.25, 0.32, 28),
+                skull_stroke,
+            ));
+
+            // Linked MPR crosshairs with center target gap + amber focal dot.
+            for seg in [
+                [p(0.14, 0.50), p(0.41, 0.50)],
+                [p(0.59, 0.50), p(0.86, 0.50)],
+                [p(0.50, 0.14), p(0.50, 0.41)],
+                [p(0.50, 0.59), p(0.50, 0.86)],
+            ] {
+                painter.line_segment(seg, cross_cut);
+            }
+            painter.line_segment([p(0.13, 0.50), p(0.42, 0.50)], cross_h);
+            painter.line_segment([p(0.58, 0.50), p(0.87, 0.50)], cross_h);
+            painter.line_segment([p(0.50, 0.13), p(0.50, 0.42)], cross_v);
+            painter.line_segment([p(0.50, 0.58), p(0.50, 0.87)], cross_v);
+            painter.circle_filled(p(0.50, 0.50), (s * 0.045).clamp(0.9, 2.2), axial);
         }
         Icon::SidebarLeft => {
             let box_rect = Rect::from_min_max(p(0.12, 0.18), p(0.88, 0.82));
