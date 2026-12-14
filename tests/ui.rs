@@ -50,12 +50,18 @@ fn picture(harness: &mut Harness<'_, App>, name: &str) -> image::RgbaImage {
     picture
 }
 
-fn drag(harness: &mut Harness<'_, App>, from: egui::Pos2, by: Vec2, button: PointerButton) {
+fn drag_with(
+    harness: &mut Harness<'_, App>,
+    from: egui::Pos2,
+    by: Vec2,
+    button: PointerButton,
+    modifiers: Modifiers,
+) {
     let press = |pos, pressed| Event::PointerButton {
         pos,
         button,
         pressed,
-        modifiers: Modifiers::NONE,
+        modifiers,
     };
     harness.event(Event::PointerMoved(from));
     harness.step();
@@ -67,6 +73,10 @@ fn drag(harness: &mut Harness<'_, App>, from: egui::Pos2, by: Vec2, button: Poin
     }
     harness.event(press(from + by, false));
     harness.step();
+}
+
+fn drag(harness: &mut Harness<'_, App>, from: egui::Pos2, by: Vec2, button: PointerButton) {
+    drag_with(harness, from, by, button, Modifiers::NONE);
 }
 
 fn plane_pixels(picture: &image::RgbaImage, plane: Plane) -> usize {
@@ -434,4 +444,129 @@ fn middle_drag_pans_2d_and_3d_in_the_same_direction() {
             "{name}: dragged by {shift:?}, image moved by {moved:?}"
         );
     }
+}
+
+fn diff_pixels(a: &image::RgbaImage, b: &image::RgbaImage, rect: egui::Rect) -> usize {
+    let x0 = (rect.left() + 4.0).max(0.0) as u32;
+    let x1 = ((rect.right() - 4.0) as u32).min(a.width());
+    let y0 = (rect.top() + 36.0).max(0.0) as u32;
+    let y1 = ((rect.bottom() - 4.0) as u32).min(a.height());
+    let mut changed = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if a.get_pixel(x, y)
+                .0
+                .iter()
+                .zip(b.get_pixel(x, y).0)
+                .any(|(pa, pb)| pa.abs_diff(pb) > 12)
+            {
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
+#[test]
+fn free_3d_rotation_mode_tumbles_rolls_and_levels() {
+    let dir = TempDir::new("ui-rotation-mode");
+    write_head(dir.path(), 96, 80);
+    let mut harness = start(vec![dir.path().into()]);
+    let rect = harness.get_by_label("3D view").rect();
+    let drag_span = rect.width().min(rect.height()) * 0.55;
+    let start_pos = pos2(rect.center().x, rect.top() + 50.0);
+
+    // Upright is the default: dragging past 90° clamps at the top pole, so a second drag changes nothing.
+    drag(
+        &mut harness,
+        start_pos,
+        vec2(0.0, drag_span),
+        PointerButton::Primary,
+    );
+    harness.event(Event::PointerGone);
+    settle(&mut harness);
+    let clamped_once = harness.render().unwrap();
+    drag(
+        &mut harness,
+        start_pos,
+        vec2(0.0, drag_span),
+        PointerButton::Primary,
+    );
+    harness.event(Event::PointerGone);
+    settle(&mut harness);
+    let clamped_twice = harness.render().unwrap();
+    assert!(
+        diff_pixels(&clamped_once, &clamped_twice, rect) < 40,
+        "upright mode should clamp pitch at the pole"
+    );
+
+    // Switching to Free does not jump, and dragging downward now tumbles past the pole.
+    harness.get_by_label("Free").click();
+    harness.event(Event::PointerGone);
+    settle(&mut harness);
+    let switched_free = harness.render().unwrap();
+    assert!(
+        diff_pixels(&clamped_twice, &switched_free, rect) < 40,
+        "switching to Free should preserve the exact pose"
+    );
+    drag(
+        &mut harness,
+        start_pos,
+        vec2(0.0, drag_span),
+        PointerButton::Primary,
+    );
+    harness.event(Event::PointerGone);
+    settle(&mut harness);
+    let tumbled = harness.render().unwrap();
+    assert!(
+        diff_pixels(&switched_free, &tumbled, rect) > 1000,
+        "free mode should tumble past the top pole"
+    );
+
+    // Ctrl/Cmd + Drag rolls the 3D view in-plane in Free mode.
+    drag_with(
+        &mut harness,
+        rect.center(),
+        vec2(80.0, 0.0),
+        PointerButton::Primary,
+        Modifiers::COMMAND,
+    );
+    harness.event(Event::PointerGone);
+    settle(&mut harness);
+    let rolled = harness.render().unwrap();
+    assert!(
+        diff_pixels(&tumbled, &rolled, rect) > 1000,
+        "command-drag should roll the 3D view in Free mode"
+    );
+
+    // Switching back to Upright levels the rolled/inverted orientation immediately.
+    harness.get_by_label("Upright").click();
+    harness.event(Event::PointerGone);
+    settle(&mut harness);
+    let leveled = harness.render().unwrap();
+    assert!(
+        diff_pixels(&rolled, &leveled, rect) > 1000,
+        "switching back to Upright should level the view"
+    );
+
+    // Resetting the view preserves the user's Free rotation mode preference.
+    harness.get_by_label("Free").click();
+    harness.get_by_label("Reset").click();
+    harness.event(Event::PointerGone);
+    settle(&mut harness);
+    let reset = harness.render().unwrap();
+    drag_with(
+        &mut harness,
+        rect.center(),
+        vec2(80.0, 0.0),
+        PointerButton::Primary,
+        Modifiers::COMMAND,
+    );
+    harness.event(Event::PointerGone);
+    settle(&mut harness);
+    let rolled_after_reset = harness.render().unwrap();
+    assert!(
+        diff_pixels(&reset, &rolled_after_reset, rect) > 1000,
+        "Reset should keep Free rotation mode active"
+    );
 }

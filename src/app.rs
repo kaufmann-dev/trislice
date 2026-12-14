@@ -8,14 +8,14 @@ use egui::{
     MouseWheelUnit, PointerButton, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextureId,
     UiBuilder, Vec2, emath::GuiRounding, pos2, vec2,
 };
-use glam::{DVec2, DVec3};
+use glam::{DQuat, DVec2, DVec3};
 
 use crate::{
     dicom::{Content, Series},
     example,
     geometry::{Plane, direction_label},
     loader::{Event, Loader, Pixels},
-    render::{GpuVolume, PlaneView, Renderer, SolidView},
+    render::{GpuVolume, PlaneView, Renderer, RotationMode, SolidView},
     report::{Line, Report},
     stack::Stack,
     theme,
@@ -87,6 +87,7 @@ enum Drag {
     Primary,
     Window,
     Pan,
+    Roll,
 }
 
 /// What the user did in a pane during this frame.
@@ -196,8 +197,7 @@ struct VolumeView {
     cut: DVec3,
     planes: [Camera; 3],
     solid: Camera,
-    yaw: f64,
-    pitch: f64,
+    orientation: DQuat,
     preset: Preset,
     shift: f64,
     /// When the 3D view last changed.
@@ -220,11 +220,14 @@ impl VolumeView {
 
     fn reset_solid(&mut self) {
         self.solid = Camera::START;
-        (self.yaw, self.pitch, self.shift) = (0.0, 0.0, 0.0);
+        self.orientation = DQuat::IDENTITY;
+        self.shift = 0.0;
     }
 
     fn is_solid_modified(&self) -> bool {
-        self.solid != Camera::START || self.yaw != 0.0 || self.pitch != 0.0 || self.shift != 0.0
+        self.solid != Camera::START
+            || SolidView::angle_between(self.orientation, DQuat::IDENTITY) > 1e-4
+            || self.shift != 0.0
     }
 }
 
@@ -264,6 +267,7 @@ pub struct App {
     show_crosshairs: bool,
     show_labels: bool,
     show_controls: bool,
+    rotation_mode: RotationMode,
     report_copied_at: Option<f64>,
     picked: (mpsc::Sender<PathBuf>, mpsc::Receiver<PathBuf>),
 }
@@ -307,6 +311,7 @@ impl App {
             show_crosshairs: true,
             show_labels: true,
             show_controls: false,
+            rotation_mode: RotationMode::Upright,
             report_copied_at: None,
             picked: mpsc::channel(),
         };
@@ -479,8 +484,7 @@ impl App {
                         cut,
                         planes,
                         solid,
-                        yaw,
-                        pitch,
+                        orientation,
                         preset,
                         shift,
                         ..
@@ -491,7 +495,8 @@ impl App {
                         cut,
                         planes,
                         solid,
-                        [yaw, pitch, shift],
+                        orientation,
+                        shift,
                         preset,
                     )
                 });
@@ -509,23 +514,31 @@ impl App {
                             start_window: window,
                             planes: [Camera::START; 3],
                             solid: Camera::START,
-                            yaw: 0.0,
-                            pitch: 0.0,
+                            orientation: DQuat::IDENTITY,
                             preset: Preset::choices(series.is_ct())[0],
                             shift: 0.0,
                             touched: f64::NEG_INFINITY,
                             ready: false,
                         };
                         // Phases of one series share their geometry, so keep the same view.
-                        if let Some((window, inverted, cut, planes, solid, angles, preset)) =
-                            previous
+                        if let Some((
+                            window,
+                            inverted,
+                            cut,
+                            planes,
+                            solid,
+                            orientation,
+                            shift,
+                            preset,
+                        )) = previous
                         {
                             view.window = window;
                             view.inverted = inverted;
                             view.cut = cut;
                             view.planes = planes;
                             view.solid = solid;
-                            [view.yaw, view.pitch, view.shift] = angles;
+                            view.orientation = orientation;
+                            view.shift = shift;
                             view.preset = preset;
                         }
                         self.view = Some(View::Volume(Box::new(view)));
@@ -641,7 +654,7 @@ impl App {
                 };
                 if steps != 0 || zoom != 0 {
                     let time = ctx.input(|input| input.time);
-                    apply_to_pane(view, active, &input, None, time);
+                    apply_to_pane(view, active, &input, None, time, self.rotation_mode);
                 }
                 if reset {
                     view.reset();
@@ -1064,7 +1077,13 @@ impl App {
                                             }
                                         },
                                         |ui| {
-                                            solid_inspector(ui, view, is_ct, time);
+                                            solid_inspector(
+                                                ui,
+                                                view,
+                                                &mut self.rotation_mode,
+                                                is_ct,
+                                                time,
+                                            );
                                         },
                                     );
                                     if reset_solid {
@@ -1681,7 +1700,7 @@ impl App {
         let Some(View::Volume(view)) = &mut self.view else {
             return;
         };
-        apply_to_pane(view, pane, &input, Some(rect), time);
+        apply_to_pane(view, pane, &input, Some(rect), time, self.rotation_mode);
         if input.maximize {
             self.single = match self.single {
                 Some(_) => None,
@@ -1801,8 +1820,7 @@ impl App {
                 let reduction = if draft { 2.0 } else { 1.0 };
                 let mm_per_point = fit(view, pane, rect) / view.solid.zoom;
                 let wanted = SolidView {
-                    yaw: view.yaw,
-                    pitch: view.pitch,
+                    orientation: view.orientation,
                     pan: view.solid.pan,
                     mm_per_pixel: mm_per_point / f64::from(scale) * reduction,
                     coarseness: if draft { 1.0 } else { 0.5 },
@@ -2104,6 +2122,7 @@ impl App {
                 PointerButton::Middle => Drag::Pan,
                 _ if modifiers.alt => Drag::Window,
                 _ if modifiers.shift => Drag::Pan,
+                _ if modifiers.command && pane == Pane::Solid => Drag::Roll,
                 _ => Drag::Primary,
             };
             self.drag = Some((pane, drag));
@@ -2212,6 +2231,7 @@ impl App {
                             "Brightness and contrast / 3D threshold",
                             &["Right drag", "Alt + Drag"],
                         ),
+                        ("Roll 3D (free rotation)", &["Ctrl/Cmd + Drag"]),
                         ("CT window presets", &["1", "2", "3", "4"]),
                         ("Invert grayscale", &["I"]),
                     ],
@@ -2350,7 +2370,14 @@ impl eframe::App for App {
 }
 
 /// Changes the view of one pane. `rect` is missing for keyboard input.
-fn apply_to_pane(view: &mut VolumeView, pane: Pane, input: &Input, rect: Option<Rect>, time: f64) {
+fn apply_to_pane(
+    view: &mut VolumeView,
+    pane: Pane,
+    input: &Input,
+    rect: Option<Rect>,
+    time: f64,
+    rotation_mode: RotationMode,
+) {
     let frame = view.volume.grid.frame.clone();
     let offset = |pointer: Pos2, rect: Rect| {
         let offset = pointer - rect.center();
@@ -2392,24 +2419,38 @@ fn apply_to_pane(view: &mut VolumeView, pane: Pane, input: &Input, rect: Option<
                         DVec2::new(delta.x.into(), delta.y.into()) * mm_per_point;
                 }
                 Drag::Window => view.window = adjust(view.window, delta),
+                Drag::Roll => {}
             }
         }
         Pane::Solid => {
             let before = (
                 view.solid.zoom,
                 view.solid.pan,
-                view.yaw,
-                view.pitch,
+                view.orientation,
                 view.shift,
             );
             let zoom = f64::from(input.zoom) * 1.1f64.powi(-input.steps);
             view.solid.zoom = (view.solid.zoom * zoom).clamp(0.2, 40.0);
             if let (Some((drag, delta)), Some(rect)) = (input.drag, rect) {
+                let rad_per_point = PI / f64::from(rect.width().min(rect.height())).max(1.0);
                 match drag {
                     Drag::Primary => {
-                        view.yaw += f64::from(delta.x) * 0.008;
-                        view.pitch =
-                            (view.pitch + f64::from(delta.y) * 0.008).clamp(-FRAC_PI_2, FRAC_PI_2);
+                        let dx = f64::from(delta.x) * rad_per_point;
+                        let dy = f64::from(delta.y) * rad_per_point;
+                        view.orientation = match rotation_mode {
+                            RotationMode::Upright => {
+                                SolidView::orbit_upright(view.orientation, dx, dy)
+                            }
+                            RotationMode::Free => SolidView::orbit_free(view.orientation, dx, dy),
+                        };
+                    }
+                    Drag::Roll => {
+                        if rotation_mode == RotationMode::Free {
+                            view.orientation = SolidView::roll(
+                                view.orientation,
+                                f64::from(delta.x) * rad_per_point,
+                            );
+                        }
                     }
                     Drag::Pan => {
                         let mm_per_point = fit(view, pane, rect) / view.solid.zoom;
@@ -2430,8 +2471,7 @@ fn apply_to_pane(view: &mut VolumeView, pane: Pane, input: &Input, rect: Option<
                 != (
                     view.solid.zoom,
                     view.solid.pan,
-                    view.yaw,
-                    view.pitch,
+                    view.orientation,
                     view.shift,
                 )
             {
@@ -2605,8 +2645,14 @@ fn numeric_field(
         });
 }
 
-fn solid_inspector(ui: &mut egui::Ui, view: &mut VolumeView, is_ct: bool, time: f64) {
-    let before = (view.preset, view.shift, view.yaw, view.pitch);
+fn solid_inspector(
+    ui: &mut egui::Ui,
+    view: &mut VolumeView,
+    rotation_mode: &mut RotationMode,
+    is_ct: bool,
+    time: f64,
+) {
+    let before = (view.preset, view.shift, view.orientation);
     let choices = Preset::choices(is_ct);
     let gap = 5.0;
     let cell_w = ((ui.available_width() - gap) * 0.5).max(50.0);
@@ -2670,24 +2716,42 @@ fn solid_inspector(ui: &mut egui::Ui, view: &mut VolumeView, is_ct: bool, time: 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = btn_gap;
         for &(label, tooltip, yaw, pitch) in &ORIENTATIONS_3D {
-            let active = angle_diff(view.yaw, yaw) < 0.05 && (view.pitch - pitch).abs() < 0.05;
+            let target = SolidView::from_yaw_pitch(yaw, pitch);
+            let active = SolidView::angle_between(view.orientation, target) < 0.05;
             ui.allocate_ui(vec2(btn_w, 24.0), |ui| {
                 if ui::compact_chip_button(ui, label, active, tooltip).clicked() {
-                    view.yaw = yaw;
-                    view.pitch = pitch;
+                    view.orientation = target;
                 }
             });
         }
     });
 
-    if before != (view.preset, view.shift, view.yaw, view.pitch) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Rotation").size(11.5).color(theme::MUTED));
+    });
+    if ui::segmented_toggle(
+        ui,
+        rotation_mode,
+        &[
+            (
+                RotationMode::Upright,
+                "Upright",
+                "Keep the head axis upright while rotating (turntable)",
+            ),
+            (
+                RotationMode::Free,
+                "Free",
+                "Rotate freely in all directions (trackball; Ctrl/Cmd + Drag to roll)",
+            ),
+        ],
+    ) && *rotation_mode == RotationMode::Upright
+    {
+        view.orientation = SolidView::level(view.orientation);
+    }
+
+    if before != (view.preset, view.shift, view.orientation) {
         view.touched = time;
     }
-}
-
-fn angle_diff(a: f64, b: f64) -> f64 {
-    let diff = (a - b).rem_euclid(std::f64::consts::TAU);
-    diff.min(std::f64::consts::TAU - diff)
 }
 
 /// Samples a compact 16-step functional preview ramp from a 3D transfer preset.

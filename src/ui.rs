@@ -1104,6 +1104,75 @@ pub fn compact_chip_button(ui: &mut Ui, label: &str, active: bool, tooltip: &str
     response.on_hover_text(tooltip)
 }
 
+/// Equal-width recessed segmented selector for mutually exclusive options in the inspector.
+pub fn segmented_toggle<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    choices: &[(T, &str, &str)],
+) -> bool {
+    let mut changed = false;
+    egui::Frame::new()
+        .fill(theme::WELL)
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
+        .corner_radius(theme::RADIUS)
+        .inner_margin(2.0)
+        .show(ui, |ui| {
+            let gap = 2.0;
+            let count = choices.len().max(1) as f32;
+            let seg_w = ((ui.available_width() - gap * (count - 1.0)) / count).max(24.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for &(choice, label, tooltip) in choices {
+                    let selected = *value == choice;
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(seg_w, 24.0), Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Button, true, selected, label)
+                    });
+                    let (fill, border, fg) = if selected {
+                        (theme::SELECTED, theme::BORDER_STRONG, theme::TEXT)
+                    } else if response.hovered() {
+                        (theme::HOVERED, Color32::TRANSPARENT, theme::TEXT)
+                    } else {
+                        (
+                            Color32::TRANSPARENT,
+                            Color32::TRANSPARENT,
+                            theme::TEXT_SECONDARY,
+                        )
+                    };
+                    let painter = ui.painter();
+                    painter.rect(
+                        rect,
+                        theme::RADIUS_SM,
+                        fill,
+                        Stroke::new(1.0, border),
+                        StrokeKind::Inside,
+                    );
+                    if response.has_focus() {
+                        painter.rect_stroke(
+                            rect,
+                            theme::RADIUS_SM,
+                            Stroke::new(2.0, theme::FOCUS),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    painter.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::proportional(11.5),
+                        fg,
+                    );
+                    if response.on_hover_text(tooltip).clicked() && !selected {
+                        *value = choice;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
+}
+
 /// Flat monospace badge (e.g. modality tag `CT`, `MR`, `DX`, `SR` or status badge).
 pub fn badge(ui: &mut Ui, text: &str, fg: Color32, bg: Color32, border: Color32) {
     let galley = ui

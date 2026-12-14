@@ -61,14 +61,15 @@ Library of Medicine (not endorsed by NLM).
 
 ## Controls
 
-| Action                       | Image planes            | 3D view             |
-| ---------------------------- | ----------------------- | ------------------- |
-| Drag                         | Move the crosshair      | Rotate              |
-| Wheel, ↑ ↓, Page Up/Down     | Change slice            | Zoom                |
-| Right drag, Alt + drag       | Brightness and contrast | Threshold           |
-| Middle drag, Shift + drag    | Pan                     | Pan                 |
-| Ctrl/Cmd + wheel, pinch, + − | Zoom                    | Zoom                |
-| Double-click, Space          | Maximize or restore     | Maximize or restore |
+| Action                       | Image planes            | 3D view              |
+| ---------------------------- | ----------------------- | -------------------- |
+| Drag                         | Move the crosshair      | Rotate               |
+| Wheel, ↑ ↓, Page Up/Down     | Change slice            | Zoom                 |
+| Right drag, Alt + drag       | Brightness and contrast | Threshold            |
+| Middle drag, Shift + drag    | Pan                     | Pan                  |
+| Ctrl/Cmd + drag              | —                       | Roll (free rotation) |
+| Ctrl/Cmd + wheel, pinch, + − | Zoom                    | Zoom                 |
+| Double-click, Space          | Maximize or restore     | Maximize or restore  |
 
 `1` to `4` select the CT windows soft tissue, bone, lung and brain. `C` toggles crosshairs, `L` toggles orientation
 labels, `I` inverts grayscale, `B` toggles the series panel, `R` resets the view and `?` opens the controls reference.

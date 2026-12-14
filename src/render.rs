@@ -1,7 +1,9 @@
 //! Draws planes and the 3D view into textures. Knows nothing about the user interface.
 
+use std::f64::consts::FRAC_PI_2;
+
 use bytemuck::{Pod, Zeroable};
-use glam::{DAffine3, DMat3, DVec2, DVec3};
+use glam::{DAffine3, DMat3, DQuat, DVec2, DVec3};
 
 use crate::{
     geometry::{Grid, Plane},
@@ -34,11 +36,21 @@ pub struct PlaneView {
     pub loaded: [usize; 2],
 }
 
+/// How dragging rotates the 3D volume.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RotationMode {
+    /// Orbits around the head axis with pitch clamped so the patient stays upright.
+    #[default]
+    Upright,
+    /// Rotates freely around the current screen axes (3-DOF trackball).
+    Free,
+}
+
 /// Everything that decides how the 3D view looks, apart from the colour table.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SolidView {
-    pub yaw: f64,
-    pub pitch: f64,
+    /// Rotation from the Anterior camera basis (right +X, up +Z, forward +Y) into frame space.
+    pub orientation: DQuat,
     /// Offset of the view in millimetres on screen.
     pub pan: DVec2,
     pub mm_per_pixel: f64,
@@ -50,14 +62,77 @@ pub struct SolidView {
 }
 
 impl SolidView {
-    /// Screen right, screen up and viewing direction in frame coordinates. Starts in front of
-    /// the patient and turns around the head axis, so the patient never tips over.
+    /// Normalises a quaternion and picks a deterministic hemisphere so identical rotations match.
+    pub fn canonical(orientation: DQuat) -> DQuat {
+        let q = orientation.normalize();
+        let flip = q.w < 0.0
+            || (q.w == 0.0
+                && (q.x < 0.0 || (q.x == 0.0 && (q.y < 0.0 || (q.y == 0.0 && q.z < 0.0)))));
+        if flip { -q } else { q }
+    }
+
+    /// Upright orientation starting in front of the patient and turning around the head axis.
+    pub fn from_yaw_pitch(yaw: f64, pitch: f64) -> DQuat {
+        Self::canonical(DQuat::from_rotation_z(-yaw) * DQuat::from_rotation_x(-pitch))
+    }
+
+    /// Angular distance in radians between two orientations, independent of quaternion sign.
+    pub fn angle_between(a: DQuat, b: DQuat) -> f64 {
+        2.0 * a.dot(b).abs().min(1.0).acos()
+    }
+
+    /// Rotates around the head axis with pitch clamped to `[-π/2, π/2]`.
+    pub fn orbit_upright(orientation: DQuat, delta_yaw: f64, delta_pitch: f64) -> DQuat {
+        let right = orientation * DVec3::X;
+        let up = orientation * DVec3::Z;
+        let forward = orientation * DVec3::Y;
+        let yaw = (-right.y).atan2(right.x);
+        let pitch = (-forward.z).atan2(up.z.max(0.0));
+        Self::from_yaw_pitch(
+            yaw + delta_yaw,
+            (pitch + delta_pitch).clamp(-FRAC_PI_2, FRAC_PI_2),
+        )
+    }
+
+    /// Rotates freely around the current screen axes without polar clamping.
+    pub fn orbit_free(orientation: DQuat, delta_x: f64, delta_y: f64) -> DQuat {
+        let axis_angle = DVec3::new(-delta_y, 0.0, -delta_x);
+        let angle = axis_angle.length();
+        if angle == 0.0 {
+            return orientation;
+        }
+        Self::canonical(orientation * DQuat::from_axis_angle(axis_angle / angle, angle))
+    }
+
+    /// Rolls in-plane around the viewing direction; positive `angle` rolls clockwise on screen.
+    pub fn roll(orientation: DQuat, angle: f64) -> DQuat {
+        if angle == 0.0 {
+            return orientation;
+        }
+        Self::canonical(orientation * DQuat::from_rotation_y(-angle))
+    }
+
+    /// Projects an arbitrary orientation to the nearest upright orientation with the same view ray.
+    pub fn level(orientation: DQuat) -> DQuat {
+        let right = orientation * DVec3::X;
+        let forward = orientation * DVec3::Y;
+        let horiz = forward.x.hypot(forward.y);
+        let pitch = (-forward.z).atan2(horiz);
+        let yaw = if horiz > 1e-6 {
+            forward.x.atan2(forward.y)
+        } else {
+            (-right.y).atan2(right.x)
+        };
+        Self::from_yaw_pitch(yaw, pitch)
+    }
+
+    /// Screen right, screen up and viewing direction in frame coordinates.
     pub fn directions(&self) -> [DVec3; 3] {
-        let (yaw_sin, yaw_cos) = self.yaw.sin_cos();
-        let (pitch_sin, pitch_cos) = self.pitch.sin_cos();
-        let right = DVec3::new(yaw_cos, -yaw_sin, 0.0);
-        let forward = DVec3::new(yaw_sin * pitch_cos, yaw_cos * pitch_cos, -pitch_sin);
-        [right, right.cross(forward), forward]
+        [
+            self.orientation * DVec3::X,
+            self.orientation * DVec3::Z,
+            self.orientation * DVec3::Y,
+        ]
     }
 }
 
@@ -568,4 +643,91 @@ fn extent(dims: [usize; 3]) -> wgpu::Extent3d {
 
 fn vector(value: DVec3) -> [f32; 4] {
     value.as_vec3().extend(0.0).to_array()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::PI;
+
+    use super::*;
+
+    fn directions(orientation: DQuat) -> [DVec3; 3] {
+        SolidView {
+            orientation,
+            pan: DVec2::ZERO,
+            mm_per_pixel: 1.0,
+            coarseness: 1.0,
+            projection: None,
+            inverted: false,
+        }
+        .directions()
+    }
+
+    #[test]
+    fn yaw_pitch_matches_upright_basis() {
+        for (yaw, pitch) in [
+            (0.0_f64, 0.0_f64),
+            (1.1, 0.4),
+            (-2.5, -0.9),
+            (0.7, FRAC_PI_2),
+            (-0.7, -FRAC_PI_2),
+        ] {
+            let (ys, yc) = yaw.sin_cos();
+            let (ps, pc) = pitch.sin_cos();
+            let expected_right = DVec3::new(yc, -ys, 0.0);
+            let expected_forward = DVec3::new(ys * pc, yc * pc, -ps);
+            let expected_up = expected_right.cross(expected_forward);
+            let [right, up, forward] = directions(SolidView::from_yaw_pitch(yaw, pitch));
+            assert!((right - expected_right).length() < 1e-12);
+            assert!((up - expected_up).length() < 1e-12);
+            assert!((forward - expected_forward).length() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn upright_orbit_clamps_poles_and_turns_cleanly_at_top() {
+        let top = SolidView::orbit_upright(DQuat::IDENTITY, 0.0, 10.0);
+        let [_, _, forward] = directions(top);
+        assert!((forward - DVec3::NEG_Z).length() < 1e-12);
+
+        let turned = SolidView::orbit_upright(top, FRAC_PI_2, 0.0);
+        let [right, up, forward] = directions(turned);
+        assert!((right - DVec3::NEG_Y).length() < 1e-12);
+        assert!((up - DVec3::X).length() < 1e-12);
+        assert!((forward - DVec3::NEG_Z).length() < 1e-12);
+    }
+
+    #[test]
+    fn free_orbit_tumbles_past_poles_and_rolls_around_view_ray() {
+        // Tumbling 180° vertically flips over the top to an upside-down posterior view.
+        let flipped = SolidView::orbit_free(DQuat::IDENTITY, 0.0, PI);
+        let [right, up, forward] = directions(flipped);
+        assert!((right - DVec3::X).length() < 1e-12);
+        assert!((up - DVec3::NEG_Z).length() < 1e-12);
+        assert!((forward - DVec3::NEG_Y).length() < 1e-12);
+
+        // Positive roll turns clockwise on screen: head (+Z) moves toward +right.
+        let rolled = SolidView::roll(DQuat::IDENTITY, FRAC_PI_2);
+        let [right, up, forward] = directions(rolled);
+        assert!((right - DVec3::Z).length() < 1e-12);
+        assert!((up - DVec3::NEG_X).length() < 1e-12);
+        assert!((forward - DVec3::Y).length() < 1e-12);
+    }
+
+    #[test]
+    fn level_preserves_upright_poses_and_removes_roll_and_inversion() {
+        for (yaw, pitch) in [(0.0, 0.0), (1.2, -0.4), (0.0, FRAC_PI_2), (0.8, FRAC_PI_2)] {
+            let upright = SolidView::from_yaw_pitch(yaw, pitch);
+            assert!(SolidView::angle_between(SolidView::level(upright), upright) < 1e-12);
+        }
+
+        let rolled_front = SolidView::roll(DQuat::IDENTITY, 0.7);
+        assert!(SolidView::angle_between(SolidView::level(rolled_front), DQuat::IDENTITY) < 1e-12);
+
+        // Upside-down posterior levels to upright posterior (yaw = PI, pitch = 0).
+        let upside_down_back = SolidView::orbit_free(DQuat::IDENTITY, 0.0, PI);
+        let leveled = SolidView::level(upside_down_back);
+        let expected_back = SolidView::from_yaw_pitch(PI, 0.0);
+        assert!(SolidView::angle_between(leveled, expected_back) < 1e-12);
+    }
 }

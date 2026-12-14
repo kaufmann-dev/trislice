@@ -1,6 +1,6 @@
 //! Draws a small phantom on whatever GPU is available, including software rendering in CI.
 
-use glam::{DVec2, DVec3};
+use glam::{DQuat, DVec2, DVec3};
 use trislice::{
     geometry::{Grid, Plane, Pose},
     render::{GpuVolume, PlaneView, Renderer, SolidView, VIEW_FORMAT, wanted_features},
@@ -263,11 +263,19 @@ fn the_3d_view_is_not_mirrored() {
         gpu.renderer.set_table(&mut volume, &table);
         let frame = &grid.frame;
         let offset = frame.axes.transpose() * marker - (frame.min + frame.max) / 2.0;
-        for (yaw, pitch) in [(0.0, 0.0), (1.1, 0.4), (-2.5, -0.9)] {
+        let orientations = [
+            ("front", DQuat::IDENTITY),
+            ("angled", SolidView::from_yaw_pitch(1.1, 0.4)),
+            ("tilted", SolidView::from_yaw_pitch(-2.5, -0.9)),
+            (
+                "free rolled",
+                SolidView::roll(SolidView::orbit_free(DQuat::IDENTITY, 0.6, 2.2), 0.9),
+            ),
+        ];
+        for (pose, orientation) in orientations {
             for projection in [None, Some(WINDOW)] {
                 let view = SolidView {
-                    yaw,
-                    pitch,
+                    orientation,
                     pan: DVec2::ZERO,
                     mm_per_pixel: 1.0,
                     coarseness: 1.0,
@@ -280,15 +288,14 @@ fn the_3d_view_is_not_mirrored() {
                 let found = gpu.solid(&volume, &view).bright_center(60);
                 assert!(
                     found.distance(expected) < 1.5,
-                    "{name} {yaw} {pitch}: expected {expected}, found {found}"
+                    "{name} {pose}: expected {expected}, found {found}"
                 );
             }
         }
     }
     // From the front, the patient's left is on the right.
     let front = SolidView {
-        yaw: 0.0,
-        pitch: 0.0,
+        orientation: DQuat::IDENTITY,
         pan: DVec2::ZERO,
         mm_per_pixel: 1.0,
         coarseness: 1.0,
@@ -309,8 +316,7 @@ fn faster_sampling_keeps_the_brightness() {
         gpu.solid(
             &volume,
             &SolidView {
-                yaw: 0.5,
-                pitch: 0.3,
+                orientation: SolidView::from_yaw_pitch(0.5, 0.3),
                 pan: DVec2::ZERO,
                 mm_per_pixel: 1.0,
                 coarseness,
@@ -382,8 +388,7 @@ fn skipping_empty_space_changes_nothing() {
                 .into_iter()
                 .flat_map(|(yaw, pitch)| {
                     [None, Some(WINDOW)].map(|projection| SolidView {
-                        yaw,
-                        pitch,
+                        orientation: SolidView::from_yaw_pitch(yaw, pitch),
                         pan: DVec2::ZERO,
                         mm_per_pixel: 0.7,
                         coarseness: 0.5,
