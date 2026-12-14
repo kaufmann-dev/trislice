@@ -56,7 +56,7 @@ Choose **Open folder…** or drop a folder onto the window. Subfolders are searc
 patient CDs work as they are. From a terminal, use `trislice <folder>`.
 
 No scans on hand? Click **Try example scan** on the start screen (or **Example** in the toolbar) to open a built-in 3D
-human skull CT scan offline — a resampled subset of the Visible Human Male CT dataset, Courtesy of the U.S. National
+human skull CT scan offline — a cropped subset of the Visible Human Male CT dataset, Courtesy of the U.S. National
 Library of Medicine (not endorsed by NLM).
 
 ## Controls

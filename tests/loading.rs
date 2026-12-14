@@ -510,7 +510,7 @@ fn example_skull_decodes_as_a_valid_ct_volume() {
 
     let loaded = load(series, 0);
     assert_eq!(loaded.damaged, 0);
-    assert_eq!(loaded.volume.grid.dims, [200, 240, 231]);
+    assert_eq!(loaded.volume.grid.dims, [380, 456, 231]);
     assert_eq!(
         loaded.window,
         Window {

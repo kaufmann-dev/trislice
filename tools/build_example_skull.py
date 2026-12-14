@@ -6,7 +6,6 @@
 #     "imagecodecs>=2024.12",
 #     "numpy>=2.0",
 #     "pydicom>=3.0",
-#     "scipy>=1.14",
 # ]
 # ///
 """Builds Trislice's bundled example human skull CT (`assets/example-skull.dcm`).
@@ -15,7 +14,7 @@ Source dataset:
     National Library of Medicine — Visible Human Project (Visible Human Male, Frozen CT)
     Distributed via NCI Imaging Data Commons (`nlm_visible_human_project`)
     SeriesInstanceUID: 1.3.6.1.4.1.5962.1.3.32.4.1672334394.26545
-    Slices used: Z = -250.0 .. -20.0 mm (231 axial slices at 0.527344 x 0.527344 x 1.0 mm)
+    Slices used: Z = -250.0 .. -20.0 mm (231 axial slices at native 0.527344 x 0.527344 x 1.0 mm)
     Terms: NLM Terms and Conditions (May 21, 2019) — Courtesy of the U.S. National Library of Medicine.
 
 Usage:
@@ -39,21 +38,20 @@ from pydicom.encaps import encapsulate
 from pydicom.sequence import Sequence
 from pydicom.uid import (
     EnhancedCTImageStorage,
-    JPEGLSNearLossless,
-    JPEGLSLossless,
+    JPEG2000,
+    JPEG2000Lossless,
     PYDICOM_IMPLEMENTATION_UID,
 )
-from scipy.ndimage import map_coordinates
 
 SERIES_UID = "1.3.6.1.4.1.5962.1.3.32.4.1672334394.26545"
 Z_MIN = -250.0
 Z_MAX = -20.0
-X_ORIGIN = -100.0
-Y_ORIGIN = -155.0
-COLS = 200
-ROWS = 240
-SPACING_MM = 1.0
-AIR_FLOOR_HU = -900.0
+# Native 512x512 crop around the head (zero XY resampling blur): 380 cols x 456 rows.
+COL_START = 66
+COL_END = 446
+ROW_START = 19
+ROW_END = 475
+AIR_FLOOR_HU = -900
 RESCALE_INTERCEPT = -1024
 HU_MAX = 3071
 
@@ -73,7 +71,7 @@ def download_series(target_dir: Path) -> Path:
     return target_dir
 
 
-def load_head_volume(source_dir: Path) -> tuple[np.ndarray, list[float]]:
+def load_head_volume(source_dir: Path) -> tuple[np.ndarray, list[float], tuple[float, float], tuple[float, float]]:
     files = glob.glob(os.path.join(source_dir, "**", "*.dcm"), recursive=True)
     if not files:
         raise FileNotFoundError(f"No DICOM files found under {source_dir}")
@@ -89,39 +87,45 @@ def load_head_volume(source_dir: Path) -> tuple[np.ndarray, list[float]]:
     if len(slices) != 231:
         raise RuntimeError(f"Expected 231 head slices in [{Z_MIN}, {Z_MAX}], found {len(slices)}")
 
+    first = slices[0][1]
+    ps_row, ps_col = float(first.PixelSpacing[0]), float(first.PixelSpacing[1])
+    ipp0 = [float(v) for v in first.ImagePositionPatient]
+    x_origin = ipp0[0] + COL_START * ps_col
+    y_origin = ipp0[1] + ROW_START * ps_row
     zs = [z for z, _ in slices]
-    xs = X_ORIGIN + np.arange(COLS, dtype=np.float64) * SPACING_MM
-    ys = Y_ORIGIN + np.arange(ROWS, dtype=np.float64) * SPACING_MM
 
-    vol = np.empty((len(slices), ROWS, COLS), dtype=np.float32)
+    vol = np.empty((len(slices), ROW_END - ROW_START, COL_END - COL_START), dtype=np.int32)
     for k, (_, ds) in enumerate(slices):
         slope = float(getattr(ds, "RescaleSlope", 1.0))
         intercept = float(getattr(ds, "RescaleIntercept", 0.0))
-        hu = ds.pixel_array.astype(np.float32) * slope + intercept
-        ipp = [float(v) for v in ds.ImagePositionPatient]
-        ps = [float(v) for v in ds.PixelSpacing]
-        rows_idx = (ys - ipp[1]) / ps[0]
-        cols_idx = (xs - ipp[0]) / ps[1]
-        rr, cc = np.meshgrid(rows_idx, cols_idx, indexing="ij")
-        vol[k] = map_coordinates(hu, [rr, cc], order=1, mode="constant", cval=float(RESCALE_INTERCEPT))
+        crop = ds.pixel_array[ROW_START:ROW_END, COL_START:COL_END].astype(np.float64) * slope + intercept
+        vol[k] = np.round(crop).astype(np.int32)
 
     # Repair the single known laterally shifted slice at Z = -55.0 mm in the 1994 Frozen CT.
     idx55 = min(range(len(zs)), key=lambda i: abs(zs[i] - (-55.0)))
     if abs(zs[idx55] - (-55.0)) < 0.01 and 0 < idx55 < len(zs) - 1:
-        vol[idx55] = 0.5 * (vol[idx55 - 1] + vol[idx55 + 1])
+        vol[idx55] = (vol[idx55 - 1] + vol[idx55 + 1]) // 2
 
     # Clamp exterior air scanner noise well below tissue/lung HU to -1024 for clean compression.
-    vol = np.where(vol < AIR_FLOOR_HU, float(RESCALE_INTERCEPT), vol)
-    vol = np.clip(np.round(vol), RESCALE_INTERCEPT, HU_MAX)
-    stored = (vol.astype(np.int32) - RESCALE_INTERCEPT).astype(np.uint16)
-    return stored, zs
+    vol = np.where(vol < AIR_FLOOR_HU, RESCALE_INTERCEPT, vol)
+    vol = np.clip(vol, RESCALE_INTERCEPT, HU_MAX)
+    stored = (vol - RESCALE_INTERCEPT).astype(np.uint16)
+    return stored, zs, (ps_row, ps_col), (x_origin, y_origin)
 
 
-def build_enhanced_ct(stored: np.ndarray, zs: list[float], near: int) -> FileDataset:
+def build_enhanced_ct(
+    stored: np.ndarray,
+    zs: list[float],
+    spacing: tuple[float, float],
+    origin: tuple[float, float],
+    level: int,
+) -> FileDataset:
     n_frames, rows, cols = stored.shape
-    transfer_syntax = JPEGLSLossless if near == 0 else JPEGLSNearLossless
+    ps_row, ps_col = spacing
+    x_origin, y_origin = origin
+    transfer_syntax = JPEG2000Lossless if level == 0 else JPEG2000
 
-    frames = [imagecodecs.jpegls_encode(stored[k], level=near) for k in range(n_frames)]
+    frames = [imagecodecs.jpeg2k_encode(stored[k], level=level) for k in range(n_frames)]
 
     meta = FileMetaDataset()
     meta.FileMetaInformationVersion = b"\x00\x01"
@@ -146,13 +150,13 @@ def build_enhanced_ct(stored: np.ndarray, zs: list[float], near: int) -> FileDat
     ds.PatientName = "Visible Human Male"
     ds.PatientID = "VHP-M"
     ds.StudyDescription = "Example Head CT"
-    ds.SeriesDescription = "Human Skull · 1.0 mm"
+    ds.SeriesDescription = "Human Skull · 0.53 mm"
     ds.SeriesNumber = 1
     ds.InstanceNumber = 1
     ds.Modality = "CT"
     ds.PatientPosition = "HFS"
     ds.ImageComments = (
-        "Visible Human Male CT head (resampled 1.0 mm subset, source UID "
+        "Visible Human Male CT head (native 0.53 x 0.53 x 1.0 mm cropped subset, source UID "
         f"{SERIES_UID}). Courtesy of the U.S. National Library of Medicine."
     )
 
@@ -171,7 +175,7 @@ def build_enhanced_ct(stored: np.ndarray, zs: list[float], near: int) -> FileDat
     ds.WindowCenter = "400"
     ds.WindowWidth = "1800"
 
-    # Shared functional groups: orientation, pixel spacing, HU rescale, default Bone window.
+    # Shared functional groups: orientation, native pixel spacing, HU rescale, default Bone window.
     shared = Dataset()
 
     plane_orient = Dataset()
@@ -179,8 +183,8 @@ def build_enhanced_ct(stored: np.ndarray, zs: list[float], near: int) -> FileDat
     shared.PlaneOrientationSequence = Sequence([plane_orient])
 
     pixel_measures = Dataset()
-    pixel_measures.PixelSpacing = [f"{SPACING_MM:.1f}", f"{SPACING_MM:.1f}"]
-    pixel_measures.SliceThickness = f"{SPACING_MM:.1f}"
+    pixel_measures.PixelSpacing = [f"{ps_row:.6f}", f"{ps_col:.6f}"]
+    pixel_measures.SliceThickness = "1.0"
     shared.PixelMeasuresSequence = Sequence([pixel_measures])
 
     pixel_transform = Dataset()
@@ -201,7 +205,7 @@ def build_enhanced_ct(stored: np.ndarray, zs: list[float], near: int) -> FileDat
     for z in zs:
         fg = Dataset()
         pos = Dataset()
-        pos.ImagePositionPatient = [f"{X_ORIGIN:.1f}", f"{Y_ORIGIN:.1f}", f"{z:.1f}"]
+        pos.ImagePositionPatient = [f"{x_origin:.4f}", f"{y_origin:.4f}", f"{z:.1f}"]
         fg.PlanePositionSequence = Sequence([pos])
         per_frame.append(fg)
     ds.PerFrameFunctionalGroupsSequence = Sequence(per_frame)
@@ -225,25 +229,28 @@ def main() -> None:
         help="Output Enhanced CT DICOM path.",
     )
     parser.add_argument(
-        "--near",
+        "--level",
         type=int,
-        default=3,
-        help="JPEG-LS NEAR parameter (0 = lossless, 3 = near-lossless +/-3 HU).",
+        default=80,
+        help="JPEG 2000 quality level (0 = lossless, 80 = high-quality lossy ~4.5 MB).",
     )
     args = parser.parse_args()
 
     if args.source_dir is not None:
-        stored, zs = load_head_volume(args.source_dir)
+        stored, zs, spacing, origin = load_head_volume(args.source_dir)
     else:
         with tempfile.TemporaryDirectory(prefix="trislice-vhp-") as tmp:
             download_series(Path(tmp))
-            stored, zs = load_head_volume(Path(tmp))
+            stored, zs, spacing, origin = load_head_volume(Path(tmp))
 
-    ds = build_enhanced_ct(stored, zs, near=args.near)
+    ds = build_enhanced_ct(stored, zs, spacing, origin, level=args.level)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     ds.save_as(args.output, enforce_file_format=True)
     size_mb = args.output.stat().st_size / 1_000_000
-    print(f"Wrote {args.output} ({size_mb:.2f} MB, {stored.shape[0]} frames, near={args.near})")
+    print(
+        f"Wrote {args.output} ({size_mb:.2f} MB, {stored.shape[2]}x{stored.shape[1]}x{stored.shape[0]}, "
+        f"spacing={spacing[0]:.6f}x{spacing[1]:.6f}x1.0mm, j2k level={args.level})"
+    )
 
 
 if __name__ == "__main__":

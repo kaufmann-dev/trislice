@@ -4,7 +4,7 @@ cargo about generate -c packaging/about.toml packaging/about.hbs -o packaging/th
 The fonts Inter and JetBrains Mono are included under the SIL Open Font License 1.1, see the files next to
 this one. This software is based in part on the work of the Independent JPEG Group.
 
-The built-in example skull CT scan is a resampled subset of the Visible Human Male CT dataset, Courtesy of the
+The built-in example skull CT scan is a cropped subset of the Visible Human Male CT dataset, Courtesy of the
 U.S. National Library of Medicine (https://www.nlm.nih.gov/research/visible/visible_human.html). It does not
 reflect the full or most current data available from NLM, and Trislice is not endorsed by NLM.
 
@@ -4446,7 +4446,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-- trislice 0.3.0 (https://github.com/kaufmann-dev/trislice)
+- trislice 0.3.1 (https://github.com/kaufmann-dev/trislice)
 - accesskit 0.25.2 (https://github.com/AccessKit/accesskit)
 - accesskit_atspi_common 0.21.2 (https://github.com/AccessKit/accesskit)
 - accesskit_consumer 0.39.3 (https://github.com/AccessKit/accesskit)

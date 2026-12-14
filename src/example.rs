@@ -3,4 +3,4 @@
 pub const NAME: &str = "example-skull";
 pub const DICOM: &[u8] = include_bytes!("../assets/example-skull.dcm");
 pub const ATTRIBUTION: &str =
-    "Courtesy of the U.S. National Library of Medicine (resampled subset; not endorsed by NLM).";
+    "Courtesy of the U.S. National Library of Medicine (cropped subset; not endorsed by NLM).";
