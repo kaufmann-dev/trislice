@@ -379,3 +379,59 @@ fn reports_can_be_read() {
     harness.get_by_label("Copy text");
     picture(&mut harness, "report");
 }
+
+fn bright_center(picture: &image::RgbaImage, rect: egui::Rect) -> Vec2 {
+    let x0 = (rect.left() + 8.0).max(0.0) as u32;
+    let x1 = ((rect.right() - 24.0) as u32).min(picture.width());
+    let y0 = (rect.top() + 40.0).max(0.0) as u32;
+    let y1 = ((rect.bottom() - 8.0) as u32).min(picture.height());
+    let mut sum = Vec2::ZERO;
+    let mut count = 0.0f32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let [r, g, b, _] = picture.get_pixel(x, y).0;
+            if r.max(g).max(b) > 80 {
+                sum += vec2(x as f32 + 0.5, y as f32 + 0.5);
+                count += 1.0;
+            }
+        }
+    }
+    assert!(count > 100.0, "expected bright content in {rect:?}");
+    sum / count
+}
+
+#[test]
+fn middle_drag_pans_2d_and_3d_in_the_same_direction() {
+    let dir = TempDir::new("ui-pan");
+    write_head(dir.path(), 96, 80);
+    let mut harness = start(vec![dir.path().into()]);
+    harness.key_press(Key::C);
+    harness.key_press(Key::L);
+    harness.run_steps(3);
+
+    let shift = vec2(24.0, 20.0);
+    for name in ["Axial view", "Coronal view", "Sagittal view", "3D view"] {
+        let rect = harness.get_by_label(name).rect();
+        // Activate the pane without shifting the view, then zoom out so the head stays inside.
+        drag(
+            &mut harness,
+            rect.center(),
+            Vec2::ZERO,
+            PointerButton::Middle,
+        );
+        harness.key_press(Key::Minus);
+        harness.key_press(Key::Minus);
+        settle(&mut harness);
+        let before = bright_center(&harness.render().unwrap(), rect);
+
+        drag(&mut harness, rect.center(), shift, PointerButton::Middle);
+        settle(&mut harness);
+        let after = bright_center(&harness.render().unwrap(), rect);
+
+        let moved = after - before;
+        assert!(
+            (moved.x - shift.x).abs() < 3.0 && (moved.y - shift.y).abs() < 3.0,
+            "{name}: dragged by {shift:?}, image moved by {moved:?}"
+        );
+    }
+}

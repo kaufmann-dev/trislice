@@ -2413,8 +2413,7 @@ fn apply_to_pane(view: &mut VolumeView, pane: Pane, input: &Input, rect: Option<
                     }
                     Drag::Pan => {
                         let mm_per_point = fit(view, pane, rect) / view.solid.zoom;
-                        view.solid.pan +=
-                            DVec2::new(delta.x.into(), -f64::from(delta.y)) * mm_per_point;
+                        view.solid.pan += DVec2::new(delta.x.into(), delta.y.into()) * mm_per_point;
                     }
                     Drag::Window if view.preset == Preset::Projection => {
                         view.window = adjust(view.window, delta);
