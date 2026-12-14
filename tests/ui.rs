@@ -40,8 +40,15 @@ fn settle(harness: &mut Harness<'_, App>) {
     harness.run_steps(15);
 }
 
+fn render(harness: &mut Harness<'_, App>) -> image::RgbaImage {
+    // Drain queued 3D raymarch passes first so slow software rasterizers do not trip
+    // egui_kittest's fixed 10-second render poll timeout.
+    harness.state().wait_for_gpu();
+    harness.render().unwrap()
+}
+
 fn picture(harness: &mut Harness<'_, App>, name: &str) -> image::RgbaImage {
-    let picture = harness.render().unwrap();
+    let picture = render(harness);
     if let Some(folder) = std::env::var_os("TRISLICE_PICTURES") {
         picture
             .save(Path::new(&folder).join(format!("{name}.png")))
@@ -432,11 +439,11 @@ fn middle_drag_pans_2d_and_3d_in_the_same_direction() {
         harness.key_press(Key::Minus);
         harness.key_press(Key::Minus);
         settle(&mut harness);
-        let before = bright_center(&harness.render().unwrap(), rect);
+        let before = bright_center(&render(&mut harness), rect);
 
         drag(&mut harness, rect.center(), shift, PointerButton::Middle);
         settle(&mut harness);
-        let after = bright_center(&harness.render().unwrap(), rect);
+        let after = bright_center(&render(&mut harness), rect);
 
         let moved = after - before;
         assert!(
@@ -485,7 +492,7 @@ fn free_3d_rotation_mode_tumbles_rolls_and_levels() {
     );
     harness.event(Event::PointerGone);
     settle(&mut harness);
-    let clamped_once = harness.render().unwrap();
+    let clamped_once = render(&mut harness);
     drag(
         &mut harness,
         start_pos,
@@ -494,7 +501,7 @@ fn free_3d_rotation_mode_tumbles_rolls_and_levels() {
     );
     harness.event(Event::PointerGone);
     settle(&mut harness);
-    let clamped_twice = harness.render().unwrap();
+    let clamped_twice = render(&mut harness);
     assert!(
         diff_pixels(&clamped_once, &clamped_twice, rect) < 40,
         "upright mode should clamp pitch at the pole"
@@ -504,7 +511,7 @@ fn free_3d_rotation_mode_tumbles_rolls_and_levels() {
     harness.get_by_label("Free").click();
     harness.event(Event::PointerGone);
     settle(&mut harness);
-    let switched_free = harness.render().unwrap();
+    let switched_free = render(&mut harness);
     assert!(
         diff_pixels(&clamped_twice, &switched_free, rect) < 40,
         "switching to Free should preserve the exact pose"
@@ -517,7 +524,7 @@ fn free_3d_rotation_mode_tumbles_rolls_and_levels() {
     );
     harness.event(Event::PointerGone);
     settle(&mut harness);
-    let tumbled = harness.render().unwrap();
+    let tumbled = render(&mut harness);
     assert!(
         diff_pixels(&switched_free, &tumbled, rect) > 1000,
         "free mode should tumble past the top pole"
@@ -533,7 +540,7 @@ fn free_3d_rotation_mode_tumbles_rolls_and_levels() {
     );
     harness.event(Event::PointerGone);
     settle(&mut harness);
-    let rolled = harness.render().unwrap();
+    let rolled = render(&mut harness);
     assert!(
         diff_pixels(&tumbled, &rolled, rect) > 1000,
         "command-drag should roll the 3D view in Free mode"
@@ -543,7 +550,7 @@ fn free_3d_rotation_mode_tumbles_rolls_and_levels() {
     harness.get_by_label("Upright").click();
     harness.event(Event::PointerGone);
     settle(&mut harness);
-    let leveled = harness.render().unwrap();
+    let leveled = render(&mut harness);
     assert!(
         diff_pixels(&rolled, &leveled, rect) > 1000,
         "switching back to Upright should level the view"
@@ -554,7 +561,7 @@ fn free_3d_rotation_mode_tumbles_rolls_and_levels() {
     harness.get_by_label("Reset").click();
     harness.event(Event::PointerGone);
     settle(&mut harness);
-    let reset = harness.render().unwrap();
+    let reset = render(&mut harness);
     drag_with(
         &mut harness,
         rect.center(),
@@ -564,7 +571,7 @@ fn free_3d_rotation_mode_tumbles_rolls_and_levels() {
     );
     harness.event(Event::PointerGone);
     settle(&mut harness);
-    let rolled_after_reset = harness.render().unwrap();
+    let rolled_after_reset = render(&mut harness);
     assert!(
         diff_pixels(&reset, &rolled_after_reset, rect) > 1000,
         "Reset should keep Free rotation mode active"

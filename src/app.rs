@@ -337,6 +337,15 @@ impl App {
         }
     }
 
+    /// Waits until all queued GPU work submitted by the app has completed.
+    pub fn wait_for_gpu(&self) {
+        let _ = self
+            .canvas
+            .state
+            .device
+            .poll(wgpu::PollType::wait_indefinitely());
+    }
+
     fn open(&mut self, mut paths: Vec<PathBuf>) {
         // Scans are folders of files, so a single file stands for its whole folder.
         self.wanted = None;
