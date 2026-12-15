@@ -56,66 +56,63 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
 
     match icon {
         Icon::BrandMark => {
-            // Axial CT skull & brain slice with MPR crosshairs and amber corner brackets
-            // matching assets/icon.png.
-            let axial = theme::plane_color(Plane::Axial);
-            let coronal = theme::plane_color(Plane::Coronal);
-            let sagittal = theme::plane_color(Plane::Sagittal);
-            let bracket_stroke = Stroke::new((s * 0.065).clamp(1.1, 2.8), axial);
-            let skull_stroke = Stroke::new((s * 0.085).clamp(1.3, 3.6), theme::TEXT);
-            let cross_cut = Stroke::new((s * 0.095).clamp(1.6, 4.0), theme::BACKGROUND);
-            let cross_h = Stroke::new((s * 0.048).clamp(1.0, 2.2), coronal);
-            let cross_v = Stroke::new((s * 0.048).clamp(1.0, 2.2), sagittal);
-
-            // Four viewport corner brackets.
-            for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let cx = 0.5 + sx * 0.40;
-                let cy = 0.5 + sy * 0.40;
-                let arm = 0.17;
-                painter.add(Shape::line(
-                    vec![p(cx - sx * arm, cy), p(cx, cy), p(cx, cy - sy * arm)],
-                    bracket_stroke,
-                ));
-            }
-
-            // Axial brain interior + bright cortical skull oval.
-            let ellipse_pts = |rx: f32, ry: f32, steps: usize| -> Vec<Pos2> {
+            // Axial CT brain slice in a skull ring with linked MPR crosshairs and an amber focal
+            // dot, matching assets/icon.png. Coordinates are those of the logo's 512-unit SVG.
+            let k = s / 420.0;
+            let q = |x: f32, y: f32| p(0.5 + (x - 256.0) / 420.0, 0.5 + (y - 256.0) / 420.0);
+            let ellipse = |rx: f32, ry: f32, steps: usize| -> Vec<Pos2> {
                 (0..steps)
                     .map(|i| {
                         let a = std::f32::consts::TAU * (i as f32) / (steps as f32);
-                        p(0.5 + rx * a.cos(), 0.5 + ry * a.sin())
+                        q(256.0 + rx * a.cos(), 256.0 + ry * a.sin())
                     })
                     .collect()
             };
+            let capped = |a: Pos2, b: Pos2, width: f32, color: Color32| {
+                painter.line_segment([a, b], Stroke::new(width, color));
+                painter.circle_filled(a, width * 0.5, color);
+                painter.circle_filled(b, width * 0.5, color);
+            };
+
             painter.add(Shape::convex_polygon(
-                ellipse_pts(0.20, 0.26, 24),
-                Color32::from_rgb(88, 103, 126),
+                ellipse(102.0, 130.0, 32),
+                Color32::from_rgb(0x70, 0x85, 0xa3),
                 Stroke::NONE,
             ));
             painter.add(Shape::convex_polygon(
-                ellipse_pts(0.08, 0.12, 16),
+                ellipse(44.0, 54.0, 20),
                 theme::BACKGROUND,
                 Stroke::NONE,
             ));
             painter.add(Shape::closed_line(
-                ellipse_pts(0.25, 0.32, 28),
-                skull_stroke,
+                ellipse(132.0, 160.0, 40),
+                Stroke::new((28.0 * k).max(1.2), theme::TEXT),
             ));
 
-            // Linked MPR crosshairs with center target gap + amber focal dot.
-            for seg in [
-                [p(0.14, 0.50), p(0.41, 0.50)],
-                [p(0.59, 0.50), p(0.86, 0.50)],
-                [p(0.50, 0.14), p(0.50, 0.41)],
-                [p(0.50, 0.59), p(0.50, 0.86)],
-            ] {
-                painter.line_segment(seg, cross_cut);
+            // Each arm starts clear of the dot and runs past the skull ring, cut out by a halo.
+            let coronal = theme::plane_color(Plane::Coronal);
+            let sagittal = theme::plane_color(Plane::Sagittal);
+            let arms = [
+                (q(97.0, 256.0), q(211.0, 256.0), coronal),
+                (q(301.0, 256.0), q(415.0, 256.0), coronal),
+                (q(256.0, 69.0), q(256.0, 211.0), sagittal),
+                (q(256.0, 301.0), q(256.0, 443.0), sagittal),
+            ];
+            let arm = (22.0 * k).max(1.0);
+            let halo = arm + (24.0 * k).max(1.0);
+            for (a, b, _) in arms {
+                capped(a, b, halo, theme::BACKGROUND);
             }
-            painter.line_segment([p(0.13, 0.50), p(0.42, 0.50)], cross_h);
-            painter.line_segment([p(0.58, 0.50), p(0.87, 0.50)], cross_h);
-            painter.line_segment([p(0.50, 0.13), p(0.50, 0.42)], cross_v);
-            painter.line_segment([p(0.50, 0.58), p(0.50, 0.87)], cross_v);
-            painter.circle_filled(p(0.50, 0.50), (s * 0.045).clamp(0.9, 2.2), axial);
+            for (a, b, color) in arms {
+                capped(a, b, arm, color);
+            }
+            let center = q(256.0, 256.0);
+            painter.circle_filled(center, (34.0 * k).max(1.5), theme::BACKGROUND);
+            painter.circle_filled(
+                center,
+                (22.0 * k).max(1.0),
+                theme::plane_color(Plane::Axial),
+            );
         }
         Icon::SidebarLeft => {
             let box_rect = Rect::from_min_max(p(0.12, 0.18), p(0.88, 0.82));
