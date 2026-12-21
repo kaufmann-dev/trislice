@@ -449,12 +449,11 @@ pub fn action_button(
     let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
 
-    let (fill, border, fg) = if active {
-        (theme::SELECTED, theme::BORDER_STRONG, theme::TEXT)
-    } else if response.hovered() {
-        (theme::HOVERED, theme::BORDER, theme::TEXT)
-    } else {
-        (theme::CONTROL, theme::BORDER_SUBTLE, theme::TEXT)
+    let (fill, border, fg) = match (active, response.hovered()) {
+        (true, false) => (theme::SELECTED, theme::BORDER_STRONG, theme::TEXT),
+        (true, true) => (theme::SELECTED, theme::TEXT_SECONDARY, theme::TEXT),
+        (false, true) => (theme::HOVERED, theme::BORDER, theme::TEXT),
+        (false, false) => (theme::CONTROL, theme::BORDER_SUBTLE, theme::TEXT),
     };
     let painter = ui.painter();
     painter.rect(
@@ -616,8 +615,10 @@ pub fn layout_segments<T: PartialEq + Copy>(
         .fill(theme::WELL)
         .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
         .corner_radius(theme::RADIUS)
-        .inner_margin(2.0)
+        .inner_margin(1.0)
         .show(ui, |ui| {
+            // Rows are at least as tall as a control, which would pad the segments.
+            ui.spacing_mut().interact_size.y = 24.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for &(choice, name, mark) in choices {
@@ -735,7 +736,7 @@ pub fn micro_action(ui: &mut Ui, text: &str, accessible_label: &str) -> Response
         ui.painter().rect_stroke(
             rect,
             theme::RADIUS_SM,
-            Stroke::new(1.5, theme::FOCUS),
+            Stroke::new(2.0, theme::FOCUS),
             StrokeKind::Inside,
         );
     }
@@ -1112,8 +1113,10 @@ pub fn segmented_toggle<T: PartialEq + Copy>(
         .fill(theme::WELL)
         .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
         .corner_radius(theme::RADIUS)
-        .inner_margin(2.0)
+        .inner_margin(1.0)
         .show(ui, |ui| {
+            // Rows are at least as tall as a control, which would pad the segments.
+            ui.spacing_mut().interact_size.y = 24.0;
             let gap = 2.0;
             let count = choices.len().max(1) as f32;
             let seg_w = ((ui.available_width() - gap * (count - 1.0)) / count).max(24.0);
@@ -1223,13 +1226,14 @@ pub fn status_pill(ui: &mut Ui, is_error: bool, text: &str) {
             Icon::WarningTriangle,
         )
     };
-    let max_w = ui.available_width().clamp(80.0, 360.0);
+    let max_w = ui.available_width().clamp(80.0, 420.0);
     let mut job =
         egui::text::LayoutJob::simple_singleline(text.into(), FontId::proportional(11.5), fg);
     job.wrap = egui::text::TextWrapping::truncate_at_width((max_w - 26.0).max(40.0));
     let galley = ui.painter().layout_job(job);
     let width = (galley.size().x + 26.0).min(max_w);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     let painter = ui.painter();
     painter.rect(
         rect,

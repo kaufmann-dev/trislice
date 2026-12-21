@@ -218,6 +218,15 @@ pub struct Series {
 }
 
 impl Series {
+    /// What the interface calls this series.
+    pub fn name(&self) -> &str {
+        if self.description.is_empty() {
+            "Unnamed series"
+        } else {
+            &self.description
+        }
+    }
+
     pub fn images(&self) -> usize {
         match &self.content {
             Content::Volume(phases) => phases.iter().map(|phase| phase.frames.len()).sum(),

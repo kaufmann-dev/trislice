@@ -246,6 +246,7 @@ pub struct App {
     unreadable: usize,
     documents: usize,
     selected: Option<usize>,
+    window_title: String,
     phase: usize,
     view: Option<View>,
     /// The only visible pane, or `None` for all four.
@@ -294,6 +295,7 @@ impl App {
             unreadable: 0,
             documents: 0,
             selected: None,
+            window_title: "Trislice".into(),
             phase: 0,
             view: None,
             single: None,
@@ -718,10 +720,10 @@ impl App {
             ui.spacing_mut().item_spacing.x = 6.0;
 
             // Left zone: brand mark, sidebar toggle, open folder, example scan, optional breadcrumb.
-            let (mark_rect, _) = ui.allocate_exact_size(vec2(20.0, 28.0), Sense::hover());
+            let (mark_rect, _) = ui.allocate_exact_size(vec2(24.0, 28.0), Sense::hover());
             ui::paint_icon(
                 ui.painter(),
-                Rect::from_center_size(mark_rect.center(), vec2(18.0, 18.0)),
+                Rect::from_center_size(mark_rect.center(), vec2(22.0, 22.0)),
                 Icon::BrandMark,
                 theme::TEXT,
             );
@@ -762,7 +764,7 @@ impl App {
                 ui.painter().vline(
                     sep_rect.center().x,
                     sep_rect.y_range(),
-                    Stroke::new(1.0, theme::BORDER_SUBTLE),
+                    Stroke::new(1.0, theme::BORDER),
                 );
                 let modality = if series.modality.is_empty() {
                     match &series.content {
@@ -774,11 +776,7 @@ impl App {
                 };
                 let (fg, bg, border) = modality_colors(modality);
                 ui::badge(ui, modality, fg, bg, border);
-                let title = if series.description.is_empty() {
-                    "Unnamed series"
-                } else {
-                    &series.description
-                };
+                let title = series.name();
                 let tooltip = format!("{}  ·  {}\n{}", series.patient, series.study, title);
                 let max_w = 180.0_f32.min((total_width - 940.0).max(90.0));
                 ui.allocate_ui_with_layout(
@@ -947,7 +945,7 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(12, 10))
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 4.0;
-                            ui.label(RichText::new("EXAMPLE SCAN").size(10.0).color(theme::MUTED));
+                            ui.label(RichText::new("EXAMPLE SCAN").size(10.5).color(theme::MUTED));
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(example::ATTRIBUTION)
@@ -2204,13 +2202,12 @@ impl App {
                 ui.set_width(470.0_f32.min(ctx.content_rect().width() - 40.0));
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Controls & Shortcuts")
+                        RichText::new("Controls & shortcuts")
                             .size(15.5)
                             .color(theme::TEXT),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui::icon_button(ui, Icon::Close, "Close controls", false, "Close (Esc)")
-                            .clicked()
+                        if ui::icon_button(ui, Icon::Close, "Close", false, "Close (Esc)").clicked()
                         {
                             close_clicked = true;
                         }
@@ -2267,6 +2264,14 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.handle_events(ctx);
+        let title = match self.selected.and_then(|index| self.series.get(index)) {
+            Some(series) => format!("Trislice — {}", series.name()),
+            None => "Trislice".into(),
+        };
+        if title != self.window_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.window_title = title;
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
@@ -2352,7 +2357,7 @@ impl eframe::App for App {
             painter.text(
                 card.center() + vec2(0.0, 14.0),
                 Align2::CENTER_CENTER,
-                "Drop folder to open",
+                "Drop a folder to open",
                 FontId::proportional(16.0),
                 theme::TEXT,
             );
@@ -2578,7 +2583,7 @@ fn window_controls(
     let speed = (start.width / 250.0).clamp(0.5, 25.0);
     let gap = 6.0;
     let col_w = ((ui.available_width() - gap) * 0.5).max(60.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         numeric_field(
             ui,
@@ -2626,6 +2631,8 @@ fn numeric_field(
         .show(ui, |ui| {
             ui.set_width((width - 14.0).max(40.0));
             ui.spacing_mut().interact_size.y = 20.0;
+            // Keeps the value as tall as the row, level with its letter.
+            ui.spacing_mut().button_padding.y = 0.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let label = ui.label(
@@ -2824,11 +2831,7 @@ fn modality_colors(modality: &str) -> (Color32, Color32, Color32) {
 
 fn series_row(ui: &mut egui::Ui, series: &Series, selected: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
-    let name = if series.description.is_empty() {
-        "Unnamed series"
-    } else {
-        &series.description
-    };
+    let name = series.name();
     let (icon, fallback_modality, details) = match &series.content {
         Content::Volume(phases) => {
             let mut parts = vec![count(phases[0].frames.len(), "slice")];

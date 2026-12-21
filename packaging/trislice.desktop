@@ -1,9 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=Trislice
+GenericName=DICOM Viewer
 Comment=Fast, minimal DICOM viewer with 3D MPR and volume rendering
 Exec=trislice %F
 Icon=trislice
 Categories=Graphics;MedicalSoftware;Viewer;Science;
+Keywords=DICOM;CT;MRI;scan;radiology;viewer;
 Terminal=false
+StartupNotify=true
 StartupWMClass=trislice
