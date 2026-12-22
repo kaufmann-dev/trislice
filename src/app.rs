@@ -399,6 +399,8 @@ impl App {
         self.error = None;
         self.damaged = 0;
         self.report_copied_at = None;
+        // Loading replaces a running search.
+        self.scanning = false;
         match &self.series[index].content {
             Content::Report { .. } => {
                 self.loader.cancel();

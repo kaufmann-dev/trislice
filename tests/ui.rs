@@ -383,6 +383,35 @@ fn maps_of_fractions_show_their_contrast() {
     assert!(shades.is_sorted_by(|a, b| a + 20 < *b), "{shades:?}");
 }
 
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        unreachable!("only the path is used")
+    }
+}
+
+#[test]
+fn choosing_a_series_ends_a_running_search() {
+    let dir = TempDir::new("ui-search");
+    write_same_geometry(dir.path());
+    let mut harness = start(vec![dir.path().into()]);
+    let pos = harness.get_by_label_contains("DWI, MR").rect().center();
+    harness.drag_at(pos);
+    harness.step();
+    // The search starts in the same frame that the click ends in.
+    let folder = std::sync::Arc::new(Dropped(dir.path().into()));
+    harness.input_mut().dropped_files.push(folder);
+    harness.drop_at(pos);
+    wait_until_ready(&mut harness);
+    harness.get_by_label_contains("W 1000  L 500");
+}
+
 #[test]
 fn single_images_open_in_one_pane() {
     let dir = TempDir::new("ui-stack");
