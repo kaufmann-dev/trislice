@@ -186,6 +186,8 @@ struct Targets {
 }
 
 struct VolumeView {
+    /// The entry in the series list that this volume belongs to.
+    series: usize,
     volume: Volume,
     gpu: GpuVolume,
     unit: &'static str,
@@ -480,9 +482,10 @@ impl App {
                 scale,
                 window,
             } => {
-                let Some(series) = self.selected.map(|index| &self.series[index]) else {
+                let Some(index) = self.selected else {
                     return;
                 };
+                let series = &self.series[index];
                 // Free the old volume first, so that both never need memory at once.
                 let previous = match self.view.take() {
                     Some(View::Volume(view)) if view.volume.grid == *grid => Some(view),
@@ -490,6 +493,7 @@ impl App {
                 };
                 let previous = previous.map(|view| {
                     let VolumeView {
+                        series,
                         window,
                         inverted,
                         cut,
@@ -501,6 +505,7 @@ impl App {
                         ..
                     } = *view;
                     (
+                        series,
                         window,
                         inverted,
                         cut,
@@ -515,6 +520,7 @@ impl App {
                     Ok(gpu) => {
                         let start_inverted = series.format.is_inverted();
                         let mut view = VolumeView {
+                            series: index,
                             cut: grid.frame.center(),
                             volume: Volume::new(*grid, scale),
                             gpu,
@@ -531,8 +537,9 @@ impl App {
                             touched: f64::NEG_INFINITY,
                             ready: false,
                         };
-                        // Phases of one series share their geometry, so keep the same view.
+                        // Volumes with the same geometry keep the same view.
                         if let Some((
+                            series,
                             window,
                             inverted,
                             cut,
@@ -543,14 +550,17 @@ impl App {
                             preset,
                         )) = previous
                         {
-                            view.window = window;
-                            view.inverted = inverted;
                             view.cut = cut;
                             view.planes = planes;
                             view.solid = solid;
                             view.orientation = orientation;
-                            view.shift = shift;
-                            view.preset = preset;
+                            // Phases share their values, but other series need their own window.
+                            if series == index {
+                                view.window = window;
+                                view.inverted = inverted;
+                                view.shift = shift;
+                                view.preset = preset;
+                            }
                         }
                         self.view = Some(View::Volume(Box::new(view)));
                     }

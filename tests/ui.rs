@@ -324,6 +324,35 @@ fn workbench_panels_overlays_and_inspector_actions_work() {
     picture(&mut harness, "workbench-collapsed");
 }
 
+/// Two MR series of the same slices whose values have nothing in common.
+fn write_same_geometry(folder: &Path) {
+    for (series, description, center) in [("1.2.3.1", "ADC", 5500.0), ("1.2.3.2", "DWI", 500.0)] {
+        for z in 0..4i16 {
+            Image {
+                series,
+                description,
+                modality: "MR",
+                instance: z.into(),
+                position: Some([0.0, 0.0, z.into()]),
+                window: Some([center, 1000.0]),
+                ..Default::default()
+            }
+            .write(&folder.join(format!("{description}{z}")));
+        }
+    }
+}
+
+#[test]
+fn every_series_starts_with_its_own_window() {
+    let dir = TempDir::new("ui-same-geometry");
+    write_same_geometry(dir.path());
+    let mut harness = start(vec![dir.path().into()]);
+    harness.get_by_label_contains("W 1000  L 5500");
+    harness.get_by_label_contains("DWI, MR").click();
+    wait_until_ready(&mut harness);
+    harness.get_by_label_contains("W 1000  L 500");
+}
+
 #[test]
 fn single_images_open_in_one_pane() {
     let dir = TempDir::new("ui-stack");
