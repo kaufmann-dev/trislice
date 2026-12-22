@@ -735,7 +735,11 @@ fn build_phases(block: &Block) -> Result<Phases, Option<&'static str>> {
 
     let mut notes = Vec::new();
     if dropped > 0 {
-        notes.push(format!("{dropped} repeated slices were left out"));
+        notes.push(if dropped == 1 {
+            "1 repeated slice was left out".into()
+        } else {
+            format!("{dropped} repeated slices were left out")
+        });
     }
     let mut phases = Vec::with_capacity(repeats);
     for repeat in 0..repeats {
