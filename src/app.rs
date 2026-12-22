@@ -1211,6 +1211,10 @@ impl App {
                                 // 2. 2D Window / Level (grayscale stacks only).
                                 if let Some(current) = stack.window() {
                                     let start = stack.start_window().unwrap_or(current);
+                                    let inverted = matches!(
+                                        stack.image().map(|image| &image.pixels),
+                                        Some(Pixels::Gray { inverted: true, .. })
+                                    );
                                     let mut window = current;
                                     let modified = window != start;
                                     let mut reset_window = false;
@@ -1232,7 +1236,7 @@ impl App {
                                                 &mut window,
                                                 start,
                                                 is_ct,
-                                                stack.inverted,
+                                                inverted ^ stack.inverted,
                                             );
                                         },
                                     );
