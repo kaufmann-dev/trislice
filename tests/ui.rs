@@ -354,6 +354,36 @@ fn every_series_starts_with_its_own_window() {
 }
 
 #[test]
+fn maps_of_fractions_show_their_contrast() {
+    let dir = TempDir::new("ui-fractions");
+    for z in 0..4i16 {
+        Image {
+            modality: "MR",
+            instance: z.into(),
+            columns: 64,
+            rows: 64,
+            position: Some([0.0, 0.0, f64::from(z) * 16.0]),
+            rescale: [0.0001, 0.0],
+            // From 0 on the left to 0.945 on the right.
+            pixels: words((0..4096i16).map(|pixel| pixel % 64 * 150)),
+            ..Default::default()
+        }
+        .write(&dir.path().join(z.to_string()));
+    }
+    let mut harness = start(vec![dir.path().into()]);
+    let rect = harness.get_by_label("Axial view").rect();
+    let picture = picture(&mut harness, "fractions");
+    let gray = |part: f32| {
+        let x = rect.left() + rect.width() * part;
+        picture
+            .get_pixel(x as u32, (rect.center().y + 60.0) as u32)
+            .0[0]
+    };
+    let shades = [gray(0.2), gray(0.4), gray(0.6), gray(0.8)];
+    assert!(shades.is_sorted_by(|a, b| a + 20 < *b), "{shades:?}");
+}
+
+#[test]
 fn single_images_open_in_one_pane() {
     let dir = TempDir::new("ui-stack");
     Image {

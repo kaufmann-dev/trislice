@@ -44,9 +44,25 @@ pub struct Window {
 
 impl Window {
     /// The DICOM linear function as `gray = value * gain + bias`, with gray from 0 to 1.
+    ///
+    /// DICOM counts whole steps, which needs a width of at least 1. Maps of fractions, such as
+    /// diffusion anisotropy, have narrower windows, which cover exactly their width.
     pub fn gain_bias(self) -> (f64, f64) {
+        if self.width < 1.0 {
+            let gain = 1.0 / self.width.max(f64::MIN_POSITIVE);
+            return (gain, 0.5 - self.center * gain);
+        }
         let gain = 1.0 / (self.width - 1.0).max(1e-6);
         (gain, 0.5 - (self.center - 0.5) * gain)
+    }
+
+    /// The smallest width to offer when an image starts with this window.
+    pub fn narrowest(self) -> f64 {
+        if self.width < 1.0 {
+            self.width / 100.0
+        } else {
+            1.0
+        }
     }
 
     /// Covers the 1st to 99th percentile of the values, ignoring the padding value.
@@ -225,6 +241,17 @@ mod tests {
         .gain_bias();
         assert!((-160.0 * gain + bias).abs() < 1e-9);
         assert!((239.0 * gain + bias - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn windows_of_fractions_cover_their_width() {
+        let (gain, bias) = Window {
+            center: 0.4,
+            width: 0.8,
+        }
+        .gain_bias();
+        assert!(bias.abs() < 1e-9);
+        assert!((0.8 * gain + bias - 1.0).abs() < 1e-9);
     }
 
     #[test]

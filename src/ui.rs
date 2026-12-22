@@ -875,7 +875,7 @@ pub fn window_range_bar(ui: &mut Ui, window: Window, bounds: [f64; 2], inverted:
     let painter = ui.painter();
     painter.rect_filled(rect, 3.0, theme::WELL);
 
-    let span = (bounds[1] - bounds[0]).max(1.0);
+    let span = bounds[1] - bounds[0];
     let inner = rect.shrink(1.0);
     let steps = 36usize;
     let step_w = inner.width() / steps as f32;

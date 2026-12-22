@@ -1208,10 +1208,7 @@ impl App {
 
                                 // 2. 2D Window / Level (grayscale stacks only).
                                 if let Some(current) = stack.window() {
-                                    let start = match stack.image().map(|image| &image.pixels) {
-                                        Some(Pixels::Gray { window, .. }) => *window,
-                                        _ => current,
-                                    };
+                                    let start = stack.start_window().unwrap_or(current);
                                     let mut window = current;
                                     let modified = window != start;
                                     let mut reset_window = false;
@@ -1308,7 +1305,12 @@ impl App {
             };
             if let Some(window) = window {
                 ui.label(
-                    RichText::new(format!("W {:.0}  L {:.0}", window.width, window.center))
+                    RichText::new(format!(
+                        "W {:.places$}  L {:.places$}",
+                        window.width,
+                        window.center,
+                        places = decimals(window.width)
+                    ))
                         .font(FontId::monospace(11.5))
                         .color(theme::TEXT_SECONDARY),
                 );
@@ -1994,8 +1996,8 @@ impl App {
         stack.zoom = (stack.zoom * input.zoom).clamp(0.2, 40.0);
         match input.drag {
             Some((Drag::Window, delta)) => {
-                if let Some(window) = stack.window() {
-                    stack.window = Some(adjust(window, delta));
+                if let (Some(window), Some(start)) = (stack.window(), stack.start_window()) {
+                    stack.window = Some(adjust(window, start, delta));
                 }
             }
             Some((_, delta)) => stack.pan += delta,
@@ -2442,7 +2444,7 @@ fn apply_to_pane(
                     view.planes[axis].pan -=
                         DVec2::new(delta.x.into(), delta.y.into()) * mm_per_point;
                 }
-                Drag::Window => view.window = adjust(view.window, delta),
+                Drag::Window => view.window = adjust(view.window, view.start_window, delta),
                 Drag::Roll => {}
             }
         }
@@ -2481,7 +2483,7 @@ fn apply_to_pane(
                         view.solid.pan += DVec2::new(delta.x.into(), delta.y.into()) * mm_per_point;
                     }
                     Drag::Window if view.preset == Preset::Projection => {
-                        view.window = adjust(view.window, delta);
+                        view.window = adjust(view.window, view.start_window, delta);
                         view.touched = time;
                     }
                     Drag::Window => {
@@ -2518,10 +2520,11 @@ fn fit(view: &VolumeView, pane: Pane, rect: Rect) -> f64 {
 }
 
 /// Window width and level from a drag: right for less contrast, down for a darker image.
-fn adjust(window: Window, delta: Vec2) -> Window {
-    let width = window.width.max(1.0);
+fn adjust(window: Window, start: Window, delta: Vec2) -> Window {
+    let narrowest = start.narrowest();
+    let width = window.width.max(narrowest);
     Window {
-        width: (width * (f64::from(delta.x) * 0.006).exp()).clamp(1.0, 200_000.0),
+        width: (width * (f64::from(delta.x) * 0.006).exp()).clamp(narrowest, 200_000.0),
         center: window.center + f64::from(delta.y) * width * 0.003,
     }
 }
@@ -2590,7 +2593,12 @@ fn window_controls(
     }
 
     // Direct numeric Width & Level drag inputs.
-    let speed = (start.width / 250.0).clamp(0.5, 25.0);
+    let speed = if start.width < 1.0 {
+        start.width / 250.0
+    } else {
+        (start.width / 250.0).clamp(0.5, 25.0)
+    };
+    let places = decimals(start.width);
     let gap = 6.0;
     let col_w = ((ui.available_width() - gap) * 0.5).max(60.0);
     ui.horizontal_top(|ui| {
@@ -2601,8 +2609,9 @@ fn window_controls(
             "W",
             "Window width",
             &mut window.width,
-            1.0..=200_000.0,
+            start.narrowest()..=200_000.0,
             speed,
+            places,
         );
         numeric_field(
             ui,
@@ -2612,18 +2621,24 @@ fn window_controls(
             &mut window.center,
             -100_000.0..=100_000.0,
             speed,
+            places,
         );
     });
 
     let bounds = if is_ct {
         [-1000.0, 3000.0]
     } else {
-        let half = (start.width * 1.25).max(50.0);
+        let half = if start.width < 1.0 {
+            start.width * 1.25
+        } else {
+            (start.width * 1.25).max(50.0)
+        };
         [start.center - half, start.center + half]
     };
     ui::window_range_bar(ui, *window, bounds, inverted);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn numeric_field(
     ui: &mut egui::Ui,
     width: f32,
@@ -2632,6 +2647,7 @@ fn numeric_field(
     value: &mut f64,
     range: std::ops::RangeInclusive<f64>,
     speed: f64,
+    places: usize,
 ) {
     egui::Frame::new()
         .fill(theme::WELL)
@@ -2662,7 +2678,7 @@ fn numeric_field(
                         egui::DragValue::new(value)
                             .range(range)
                             .speed(speed)
-                            .max_decimals(0),
+                            .max_decimals(places),
                     )
                     .labelled_by(label.id)
                     .on_hover_text(accessible_name);
@@ -2706,12 +2722,14 @@ fn solid_inspector(
         ui.horizontal(|ui| {
             ui.label(RichText::new("Threshold").size(11.5).color(theme::MUTED));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let shift_text = if view.shift.abs() < 0.5 {
+                let places = decimals(range);
+                let moved = view.shift.abs() >= 0.5 * 0.1f64.powi(places as i32);
+                let shift_text = if !moved {
                     format!("0{}", view.unit)
                 } else {
-                    format!("{:+.0}{}", view.shift, view.unit)
+                    format!("{:+.places$}{}", view.shift, view.unit)
                 };
-                if view.shift.abs() >= 0.5 {
+                if moved {
                     if ui::micro_action(ui, &shift_text, "Reset 3D threshold")
                         .on_hover_text("Click to reset threshold to 0")
                         .clicked()
@@ -3152,7 +3170,17 @@ fn number_text(value: f64) -> String {
     if value.fract() == 0.0 || value.abs() >= 1000.0 {
         format!("{value:.0}")
     } else {
-        format!("{value:.2}")
+        // Two decimals, or three significant digits of small fractions.
+        format!("{value:.0$}", decimals(value.abs() * 10.0).max(2))
+    }
+}
+
+/// Decimal places that tell values apart in a range of this width.
+fn decimals(width: f64) -> usize {
+    if width < 1.0 {
+        (2.0 - width.max(1e-12).log10()).ceil() as usize
+    } else {
+        0
     }
 }
 

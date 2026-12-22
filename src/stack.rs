@@ -41,11 +41,17 @@ impl Stack {
         self.images.iter().flatten().count()
     }
 
-    pub fn window(&self) -> Option<Window> {
+    /// The window that the image itself comes with.
+    pub fn start_window(&self) -> Option<Window> {
         match self.image()?.pixels {
-            Pixels::Gray { window, .. } => Some(self.window.unwrap_or(window)),
+            Pixels::Gray { window, .. } => Some(window),
             Pixels::Rgb(_) => None,
         }
+    }
+
+    pub fn window(&self) -> Option<Window> {
+        self.start_window()
+            .map(|start| self.window.unwrap_or(start))
     }
 
     pub fn value(&self, column: usize, row: usize) -> Option<f64> {
