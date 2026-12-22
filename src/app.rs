@@ -1645,9 +1645,6 @@ impl App {
                                 ui.horizontal(|ui| {
                                     let (fg, bg, border) = modality_colors("SR");
                                     ui::badge(ui, "SR", fg, bg, border);
-                                    ui.label(
-                                        RichText::new(&report.title).size(18.0).color(theme::TEXT),
-                                    );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         let (icon, label) = if copied {
                                             (Icon::Check, "Copied")
@@ -1660,6 +1657,15 @@ impl App {
                                             ui.ctx().copy_text(report_plain_text(&report));
                                             self.report_copied_at = Some(time);
                                         }
+                                        ui.with_layout(
+                                            Layout::left_to_right(Align::Center),
+                                            |ui| {
+                                                let title = RichText::new(&report.title)
+                                                    .size(18.0)
+                                                    .color(theme::TEXT);
+                                                ui.add(egui::Label::new(title).truncate());
+                                            },
+                                        );
                                     });
                                 });
 
@@ -3066,7 +3072,8 @@ fn report_fact_row(ui: &mut egui::Ui, name: &str, value: &str) {
             ui.set_width(left);
             ui.label(RichText::new(name).size(12.0).color(theme::MUTED));
         });
-        if name == "Status" && (value.contains("verified") || value.contains("complete")) {
+        let unfinished = value.contains("unverified") || value.contains("partial");
+        if name == "Status" && !unfinished {
             ui::badge(
                 ui,
                 value,
@@ -3075,7 +3082,7 @@ fn report_fact_row(ui: &mut egui::Ui, name: &str, value: &str) {
                 theme::SUCCESS_BORDER,
             );
         } else {
-            ui.label(RichText::new(value).size(12.5).color(theme::TEXT));
+            ui.vertical(|ui| ui.label(RichText::new(value).size(12.5).color(theme::TEXT)));
         }
     });
 }
