@@ -17,7 +17,7 @@ dicom-dictionary-std = "0.10.1"
 dicom-encoding = { version = "0.10.1", default-features = false }
 dicom-object = "0.10.1"
 dicom-pixeldata = { version = "0.10.1", default-features = false, features = ["native", "rayon"] }
-eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "system_fonts", "wayland", "x11", "wgpu_no_default_features"] }
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "system_fonts", "wayland", "x11", "wgpu_no_default_features"] }
 egui = { version = "0.38.0", default-features = false }
 egui-wgpu = { version = "0.38.0", default-features = false }
 half = "2.7"
