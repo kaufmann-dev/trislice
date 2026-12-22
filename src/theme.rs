@@ -45,9 +45,7 @@ pub const OVERLAY_CHIP_BG: Color32 = Color32::from_rgba_premultiplied(10, 12, 16
 pub const OVERLAY_BORDER: Color32 = Color32::from_rgba_premultiplied(54, 60, 72, 190);
 
 // Spacing and corner radii.
-pub const SPACING_SM: f32 = 4.0;
 pub const SPACING: f32 = 8.0;
-pub const SPACING_LG: f32 = 12.0;
 pub const RADIUS: f32 = 6.0;
 pub const RADIUS_SM: f32 = 4.0;
 
