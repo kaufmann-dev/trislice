@@ -241,6 +241,13 @@ fn keyboard_and_layout_controls_work() {
     harness.get_by_label("Soft tissue").click();
     settle(&mut harness);
     picture(&mut harness, "solid-soft");
+    harness.get_by_label("3D threshold").focus();
+    harness.run_steps(2);
+    harness.key_press(Key::ArrowRight);
+    harness.key_press(Key::ArrowRight);
+    harness.run_steps(2);
+    // The label turns into a button that shows the new threshold.
+    harness.get_by_label("Reset 3D threshold");
     harness.get_by_label("MIP").click();
     settle(&mut harness);
     picture(&mut harness, "solid-mip");
@@ -415,7 +422,7 @@ fn choosing_a_series_ends_a_running_search() {
 #[test]
 fn single_images_open_in_one_pane() {
     let dir = TempDir::new("ui-stack");
-    Image {
+    let mut image = Image {
         modality: "DX",
         description: "Chest PA",
         columns: 300,
@@ -424,13 +431,18 @@ fn single_images_open_in_one_pane() {
         position: None,
         pixels: words((0..400i16).flat_map(|row| (0..300i16).map(move |column| row + column))),
         ..Default::default()
-    }
-    .write(&dir.path().join("xray"));
+    };
+    image.write(&dir.path().join("xray"));
+    image.instance = 2;
+    image.write(&dir.path().join("xray2"));
     // A single file opens the series it belongs to.
     let mut harness = start(vec![dir.path().join("xray")]);
     harness.get_by_label_contains("Chest PA, DX");
     assert!(harness.query_by_label("Sagittal").is_none());
     picture(&mut harness, "stack");
+    harness.get_by_label("Next Frame").click();
+    harness.run_steps(3);
+    harness.get_by_label_contains("Image slice 2 of 2");
 }
 
 #[test]

@@ -933,6 +933,21 @@ pub fn threshold_slider(ui: &mut Ui, shift: &mut f64, range: f64) -> Response {
         *shift = 0.0;
         response.mark_changed();
     }
+    if response.has_focus() {
+        let filter = egui::EventFilter {
+            horizontal_arrows: true,
+            ..Default::default()
+        };
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+        let steps = ui.input(|input| {
+            input.num_presses(egui::Key::ArrowRight) as f64
+                - input.num_presses(egui::Key::ArrowLeft) as f64
+        });
+        if steps != 0.0 {
+            *shift = (*shift + steps * range / 100.0).clamp(-range, range);
+            response.mark_changed();
+        }
+    }
 
     let t = ((*shift / range.max(1e-6)) * 0.5 + 0.5).clamp(0.0, 1.0) as f32;
     let handle_x = track_left + t * track_w;
@@ -1416,7 +1431,7 @@ pub fn orientation_chip(painter: &Painter, at: Pos2, align: Align2, text: &str) 
 }
 
 /// Interactive right-edge vertical slice scrubber for 2D planes and multi-frame stacks.
-/// Returns `Some(slice_1based)` when clicked or dragged, plus whether the scrubber owns the pointer.
+/// Returns the one-based slice when clicked or dragged.
 pub fn slice_scrubber(
     ui: &mut Ui,
     lane: Rect,
@@ -1424,13 +1439,14 @@ pub fn slice_scrubber(
     total: usize,
     color: Color32,
     label: &str,
-) -> (Option<usize>, bool) {
+) -> Option<usize> {
     if total < 2 || lane.height() < 32.0 {
-        return (None, false);
+        return None;
     }
     let response = ui
         .scope_builder(UiBuilder::new().max_rect(lane), |ui| {
-            let (_, response) = ui.allocate_exact_size(lane.size(), Sense::click_and_drag());
+            // Tab skips it, because the arrow keys already change slices in the pane itself.
+            let (_, response) = ui.allocate_exact_size(lane.size(), Sense::CLICK | Sense::DRAG);
             response.widget_info(|| {
                 egui::WidgetInfo::slider(
                     true,
@@ -1463,17 +1479,14 @@ pub fn slice_scrubber(
     let thumb = Rect::from_min_size(pos2(track.left(), thumb_top), vec2(track_w, thumb_h));
     painter.rect_filled(thumb, track_w * 0.5, color);
 
-    let target = if (response.clicked() || response.dragged())
+    if (response.clicked() || response.dragged())
         && let Some(pointer) = response.interact_pointer_pos()
     {
         let t = ((pointer.y - track.top()) / track.height().max(1.0)).clamp(0.0, 1.0);
         Some((t * (total - 1) as f32).round() as usize + 1)
     } else {
         None
-    };
-
-    let owns = response.hovered() || response.dragged() || response.clicked();
-    (target, owns)
+    }
 }
 
 /// Draws a quiet key-value metadata row inside an inspector card.

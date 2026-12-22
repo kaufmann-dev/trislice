@@ -1831,7 +1831,7 @@ impl App {
                 }
 
                 if let Some(lane) = scrubber_rect {
-                    let (target_slice, _) = ui::slice_scrubber(
+                    let target_slice = ui::slice_scrubber(
                         ui,
                         lane,
                         number,
@@ -2085,7 +2085,7 @@ impl App {
         );
 
         if let Some(lane) = scrubber_rect {
-            let (target_frame, _) = ui::slice_scrubber(
+            let target_frame = ui::slice_scrubber(
                 ui,
                 lane,
                 stack.index + 1,
@@ -2851,7 +2851,8 @@ fn stepper_slider(ui: &mut egui::Ui, value_1based: &mut usize, total: usize, nam
             *value_1based -= 1;
         }
         ui.spacing_mut().slider_width = (ui.available_width() - 34.0).max(40.0);
-        ui.add(egui::Slider::new(value_1based, 1..=total).show_value(false));
+        let slider = ui.add(egui::Slider::new(value_1based, 1..=total).show_value(false));
+        slider.widget_info(|| egui::WidgetInfo::slider(true, *value_1based as f64, name));
         let next = ui::icon_button(
             ui,
             Icon::ChevronRight,
