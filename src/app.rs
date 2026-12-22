@@ -2009,7 +2009,15 @@ impl App {
             return;
         };
         stack.step(input.steps);
-        stack.zoom = (stack.zoom * input.zoom).clamp(0.2, 40.0);
+        let before = stack.zoom;
+        stack.zoom = (before * input.zoom).clamp(0.2, 40.0);
+        // Keep the point under the pointer in place, as in the image planes.
+        if stack.zoom != before
+            && let Some(pointer) = input.pointer
+        {
+            let at = pointer - rect.center();
+            stack.pan = at - (at - stack.pan) * (stack.zoom / before);
+        }
         match input.drag {
             Some((Drag::Window, delta)) => {
                 if let (Some(window), Some(start)) = (stack.window(), stack.start_window()) {
