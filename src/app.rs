@@ -1509,10 +1509,11 @@ impl App {
                                         ui.set_width(ui.available_width());
                                         ui.vertical_centered(|ui| {
                                             ui.horizontal(|ui| {
-                                                let galley = ui.painter().layout_no_wrap(
+                                                let galley = ui.painter().layout(
                                                     error.clone(),
                                                     FontId::proportional(12.0),
                                                     theme::ERROR,
+                                                    ui.available_width() - 22.0,
                                                 );
                                                 let content_w = 18.0 + galley.size().x;
                                                 let pad = ((ui.available_width() - content_w)
@@ -1529,10 +1530,13 @@ impl App {
                                                     Icon::AlertCircle,
                                                     theme::ERROR,
                                                 );
-                                                ui.label(
-                                                    RichText::new(error)
-                                                        .size(12.0)
-                                                        .color(theme::ERROR),
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(error)
+                                                            .size(12.0)
+                                                            .color(theme::ERROR),
+                                                    )
+                                                    .wrap(),
                                                 );
                                             });
                                         });
