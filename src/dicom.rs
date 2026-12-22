@@ -180,6 +180,7 @@ pub struct Frame {
     pub spacing: Option<[f64; 2]>,
     /// Slope and intercept from stored values to real units.
     pub rescale: [f64; 2],
+    pub window: Option<Window>,
     instance: i64,
 }
 
@@ -277,7 +278,6 @@ struct Header {
     modality: String,
     description: String,
     format: Format,
-    window: Option<Window>,
     padding: Option<i64>,
     frames: Vec<Frame>,
 }
@@ -459,6 +459,7 @@ fn read_header_object(source: Source, object: DefaultDicomObject) -> Result<File
             );
             let transform = tags::PIXEL_VALUE_TRANSFORMATION_SEQUENCE;
             let rescale = |tag| find(transform, tag).map(|values| values[0]);
+            let window = |tag| find(tags::FRAME_VOILUT_SEQUENCE, tag).map(|values| values[0]);
             Frame {
                 source: source.clone(),
                 index,
@@ -477,27 +478,14 @@ fn read_header_object(source: Source, object: DefaultDicomObject) -> Result<File
                         .unwrap_or(1.0),
                     rescale(tags::RESCALE_INTERCEPT).unwrap_or(0.0),
                 ],
+                window: window(tags::WINDOW_CENTER)
+                    .zip(window(tags::WINDOW_WIDTH))
+                    .filter(|&(_, width)| width >= 1.0)
+                    .map(|(center, width)| Window { center, width }),
                 instance,
             }
         })
         .collect();
-
-    let window_value = |tag| {
-        [
-            Some(&*object),
-            shared.and_then(|source| item(source, tags::FRAME_VOILUT_SEQUENCE, 0)),
-            item(&object, tags::PER_FRAME_FUNCTIONAL_GROUPS_SEQUENCE, 0)
-                .and_then(|source| item(source, tags::FRAME_VOILUT_SEQUENCE, 0)),
-        ]
-        .into_iter()
-        .flatten()
-        .find_map(|source| floats(source, tag))
-        .map(|values| values[0])
-    };
-    let window = window_value(tags::WINDOW_CENTER)
-        .zip(window_value(tags::WINDOW_WIDTH))
-        .filter(|&(_, width)| width >= 1.0)
-        .map(|(center, width)| Window { center, width });
 
     Ok(FileKind::Image(Box::new(Header {
         uid: text(&object, tags::SERIES_INSTANCE_UID),
@@ -510,7 +498,6 @@ fn read_header_object(source: Source, object: DefaultDicomObject) -> Result<File
         description: text(&object, tags::SERIES_DESCRIPTION),
         padding: int(&object, tags::PIXEL_PADDING_VALUE).map(|value| format.interpret(value)),
         format,
-        window,
         frames,
     })))
 }
@@ -621,7 +608,6 @@ fn group(headers: Vec<Header>) -> Vec<Series> {
 
 struct Block {
     format: Format,
-    window: Option<Window>,
     padding: Option<i64>,
     frames: Vec<Frame>,
 }
@@ -634,7 +620,7 @@ fn split_series(headers: Vec<Header>) -> Vec<Series> {
         modality: first.modality.clone(),
         description: first.description.clone(),
         format: first.format.clone(),
-        window: first.window,
+        window: first.frames[0].window,
         padding: first.padding,
         content: Content::Stack(Vec::new()),
         notice: None,
@@ -664,7 +650,6 @@ fn split_series(headers: Vec<Header>) -> Vec<Series> {
                 Some(block) => block.frames.push(frame),
                 None => blocks.push(Block {
                     format: header.format.clone(),
-                    window: header.window,
                     padding: header.padding,
                     frames: vec![frame],
                 }),
@@ -679,7 +664,7 @@ fn split_series(headers: Vec<Header>) -> Vec<Series> {
         match build_phases(&block) {
             Ok((phases, note)) => series.push(Series {
                 format: block.format,
-                window: block.window,
+                window: block.frames[0].window,
                 padding: block.padding,
                 content: Content::Volume(phases),
                 notice: note,
@@ -692,7 +677,8 @@ fn split_series(headers: Vec<Header>) -> Vec<Series> {
         }
     }
     if let Some(first) = rest.first() {
-        let (format, window, padding) = (first.format.clone(), first.window, first.padding);
+        let (format, window, padding) =
+            (first.format.clone(), first.frames[0].window, first.padding);
         let mut frames: Vec<Frame> = rest.into_iter().flat_map(|block| block.frames).collect();
         frames.sort_by_key(|frame| (frame.instance, frame.index));
         series.push(Series {

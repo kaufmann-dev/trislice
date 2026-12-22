@@ -315,6 +315,34 @@ fn colour_and_inverted_images_are_stacks() {
     assert!(matches!(image.pixels, Pixels::Gray { inverted: true, .. }));
 }
 
+#[test]
+fn images_of_a_stack_keep_their_own_window() {
+    let dir = TempDir::new("stack-windows");
+    for (instance, center) in [(1, 500.0), (2, 20500.0)] {
+        Image {
+            modality: "DX",
+            instance,
+            position: None,
+            window: Some([center, 1000.0]),
+            ..Default::default()
+        }
+        .write(&dir.path().join(instance.to_string()));
+    }
+    let mut loader = Loader::new(|| {});
+    loader.load(&scan(dir.path()).series[0], 0);
+    let mut centers = [0.0; 2];
+    for _ in 0..2 {
+        let Some(Event::Image { index, image }) = loader.wait() else {
+            panic!("expected an image");
+        };
+        let Pixels::Gray { window, .. } = image.pixels else {
+            panic!("expected a gray image");
+        };
+        centers[index] = window.center;
+    }
+    assert_eq!(centers, [500.0, 20500.0]);
+}
+
 /// Real scanners write the same spacing and orientation with different rounding errors.
 #[test]
 fn rounding_errors_do_not_split_a_series() {

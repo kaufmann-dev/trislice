@@ -146,7 +146,7 @@ impl Loader {
         std::thread::spawn(move || {
             let result = match &series.content {
                 Content::Volume(phases) => load_volume(&job, &series, &phases[phase]),
-                Content::Stack(frames) => load_stack(&job, &series, frames),
+                Content::Stack(frames) => load_stack(&job, frames),
                 Content::Report { .. } => Ok(()),
             };
             if let Err(error) = result {
@@ -422,7 +422,7 @@ fn load_wide(
     Ok((scale, slices))
 }
 
-fn load_stack(job: &Job, series: &Series, frames: &[Frame]) -> Result<(), Error> {
+fn load_stack(job: &Job, frames: &[Frame]) -> Result<(), Error> {
     let files = Files::new(frames);
     let failed = outward(job, frames.len(), 0, |index| {
         let frame = &frames[index];
@@ -461,7 +461,7 @@ fn load_stack(job: &Job, series: &Series, frames: &[Frame]) -> Result<(), Error>
             if values.len() < format.columns * format.rows {
                 return Err(Error::Incomplete);
             }
-            let window = series
+            let window = frame
                 .window
                 .unwrap_or_else(|| Window::automatic(&values, scale, None));
             Pixels::Gray {
