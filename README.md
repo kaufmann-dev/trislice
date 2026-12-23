@@ -96,6 +96,7 @@ cargo test
 The tests need a graphics driver. A software one such as Mesa's Lavapipe is enough.
 
 To release, set the version in `Cargo.toml`, commit, and push a matching tag such as `v0.1.0`. The workflow then builds
-and publishes all installers.
+and publishes all installers. If GitHub has no free Mac runner, the release goes out without the `.dmg`; rerun the
+failed jobs of that run later to add it.
 
 [appimage]: https://github.com/kaufmann-dev/trislice/releases/latest/download/trislice-linux-x86_64.AppImage
